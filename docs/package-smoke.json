@@ -1,0 +1,36 @@
+{
+  "self_tests": {
+    "emulator": {
+      "passed": true,
+      "mode": "emulator",
+      "python": "3.12.3",
+      "qt": "5.15.13",
+      "native_libraries_loaded": true,
+      "firmware_bundled": false
+    },
+    "music": {
+      "passed": true,
+      "mode": "music",
+      "python": "3.12.3",
+      "qt": "5.15.13",
+      "native_libraries_loaded": true,
+      "firmware_bundled": false
+    },
+    "mario": {
+      "passed": true,
+      "mode": "mario",
+      "python": "3.12.3",
+      "qt": "5.15.13",
+      "native_libraries_loaded": true,
+      "firmware_bundled": false
+    }
+  },
+  "packaged_protocol_pair_and_native_readback": true,
+  "compiler_available_on_test_path": false,
+  "packaged_emulator_gui_started": true,
+  "packaged_music_gui_started": true,
+  "physical_3ds_or_ir_used": false,
+  "packaged_mario_game_entered_level": true,
+  "packaged_mario_cold_setup_succeeded": true,
+  "user_game_save_used_for_test": false
+}

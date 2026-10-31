@@ -48,3 +48,5 @@ personal data referred to by them are not bundled.
 - [fitmeter-research: README](../projects/fitmeter-research/README.md)
 - [fitmeter-research: updated-project-firmware-doc](../projects/fitmeter-research/updated-project-firmware-doc.md)
 - [sm64-fitmeter: README](../projects/sm64-fitmeter/README.md)
+
+- [Extracted firmware UI/debug strings](research/fit_meter_fw_strings.txt)

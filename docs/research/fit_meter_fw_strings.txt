@@ -1,0 +1,72 @@
+   3684 %03X Y=%03X Z=%03X
+   3697 PRS:%ld
+   369f TMP:-
+   36a5 TMP:+
+   36b3 BAT:%04X
+   36bc Sep 27 2012
+   36c8 Ver %s
+   36cf ACC:X=
+   36d6 %03X Y=%03X Z=%03X
+   36e9 PRS:%ld
+   36f1 PA(%ld)
+   36f9 TMP:-
+   36ff TMP:+
+   3719 .%d)
+   371e BAT:%04X
+   3727 CAL:%04X
+   3730 LCD:
+   3735 %02X
+   373a %02X
+   3742 SAMU LINE 
+   374e TEST
+   3754 Ver 
+   3759 Sep 27 2012
+   3765 EEPROM
+   377c MOVE
+   378b **** *     
+   3798 **    **
+   37a2 **     **   
+   37b0 **   **
+   37b9 **     **   
+   37c7 **  **
+   37cf **     **   
+   37dd ** **
+   37e4 **     **   
+   37f2 **  **
+   37fa  *****     
+   3807 **  **
+   380f Sep 27 2012
+   381b Ver %s
+   3822 RESULT:OK
+   382c RESULT:NG%1d
+   3839 ACC:X=
+   3840 %03X Y=%03X Z=%03X
+   3853 PRS:%ld
+   385b PA(%ld)
+   3863 TMP:-
+   3869 TMP:+
+   3883 .%d)
+   3888 BAT:%04X
+   3891 CAL:%04X
+   389a TMPCAL:-
+   38a3 TMPCAL:+
+   38b0 .%1d
+   38b5 LCD:
+   38ba %02X
+   38bf *    *  
+   38c9   **
+   38cf * *  *  
+   38d9  *  *
+   38e0 *   **  
+   38ed *   **  
+   38f7 *  ***
+   38ff *    *  
+   3909  *   *
+   3911 *    *  
+   391b    **
+   3946 Sep 27 2012
+   3952 Sep 27 2012
+   396f 0CS`
+   39a5 GKa)
+   39bd 0_'B>
+   39fb =>0J

@@ -15,6 +15,8 @@ This is an experimental release, not a finished hardware replacement.
 
 ## Downloads and start menu
 
+Download the packages from [GitHub Releases](https://github.com/Littlemac123/fit-meter-suite/releases).
+
 The release has three **Linux x86_64 AppImages**:
 
 - **FitMeter-Emulator**: original RL78 firmware, LCD, buttons, sound, debugger and
@@ -35,8 +37,8 @@ user cache so detached music services continue after the window closes.
 package with the main bridge/emulator `.3dsx` and legacy research `.3dsx`, plus
 SMDH metadata. Copy it to the SD card. Set the computer's LAN address in
 `3ds/fitmeterbridge/host.txt`; the included value is an example. On the bridge,
-X toggles the meter emulator; Y/B/A are left/middle/right. The main bridge is
-version 1.68. The older research program is retained for reference.
+X toggles the meter emulator; Y/B/A are left/middle/right. Place your own firmware at `sdmc:/3ds/fitmeterbridge/Fit Meter (World).bin`.
+The main bridge is version 1.68. The older research program is retained for reference.
 
 ## Required local files
 
