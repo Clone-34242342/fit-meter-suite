@@ -7,6 +7,9 @@
 #include "engine/math_util.h"
 #include "pc/controller/controller_mouse.h"
 #include "pc/djui/djui.h"
+#include "pc/djui/djui_panel_menu.h"
+#include "pc/djui/djui_panel.h"
+#include "pc/djui/djui_selectionbox.h"
 #include "gfx_dimensions.h"
 #include <math.h>
 
@@ -41,7 +44,8 @@ static Vec3f fm_camera_point,fm_camera_normal,fm_camera_forward,fm_camera_up,fm_
 static unsigned fm_steps,fm_frame,fm_last_step_frame=~0u,fm_generation;
 static int fm_socket=-1,fm_initialized,fm_ignore_mouse;
 static struct sockaddr_in fm_address;
-static char fm_lcd_path[1024];
+static char fm_lcd_path[1024],fm_appearance_path[1024];
+static unsigned fm_appearance;
 /* SM64 overrides atan2f with its game-axis convention; use the C library here. */
 static float fm_atan2(float y,float x){return (float)atan2((double)y,(double)x);}
 static u32 fm_u32(const u8 *p){return p[0]|((u32)p[1]<<8)|((u32)p[2]<<16)|((u32)p[3]<<24);}
@@ -51,6 +55,8 @@ static void fm_init(void){
     const char *dir=getenv("FM_STATE_DIR"),*home=getenv("HOME");
     if(dir)snprintf(fm_lcd_path,sizeof fm_lcd_path,"%s/lcd.bin",dir);
     else snprintf(fm_lcd_path,sizeof fm_lcd_path,"%s/.local/share/sm64-fitmeter/lcd.bin",home?home:".");
+    const char *slash=strrchr(fm_lcd_path,'/');
+    if(slash){snprintf(fm_appearance_path,sizeof fm_appearance_path,"%.*s/appearance.txt",(int)(slash-fm_lcd_path),fm_lcd_path);FILE *appearance=fopen(fm_appearance_path,"r");unsigned value=0;if(appearance){if(fscanf(appearance,"%u",&value)==1 && value<2)fm_appearance=value;fclose(appearance);}}
     fm_socket=socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK,0);
     fm_address.sin_family=AF_INET;fm_address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     const char *port=getenv("FM_PORT");fm_address.sin_port=htons(port?atoi(port):33338);
@@ -59,6 +65,19 @@ static void fm_init(void){
         unsigned q=((background[0]>>3)<<11)|((background[1]>>3)<<6)|((background[2]>>3)<<1)|1;
         fm_lcd_tex[t][i*2]=q>>8;fm_lcd_tex[t][i*2+1]=q;
     }
+}
+static void fm_appearance_changed(struct DjuiBase *caller){
+    (void)caller;if(fm_appearance>1)fm_appearance=0;
+    FILE *file=fopen(fm_appearance_path,"w");if(file){fprintf(file,"%u\n",fm_appearance);fclose(file);}
+    fprintf(stderr,"FitMeter appearance: %s\n",fm_appearance?"black":"white");
+}
+void fm_settings_create(struct DjuiBase *caller){
+    fm_init();struct DjuiThreePanel *panel=djui_panel_menu_create("Fit Meter",false);
+    struct DjuiBase *body=djui_three_panel_get_body(panel);
+    static char *choices[]={"White","Black"};
+    djui_selectionbox_create(body,"Casing color",choices,2,&fm_appearance,fm_appearance_changed);
+    djui_button_create(body,DLANG(MENU,BACK),DJUI_BUTTON_STYLE_BACK,djui_panel_menu_back);
+    djui_panel_add(caller,panel,NULL);
 }
 int fm_presentation_active(void){return fm_camera_active && gCamera && !gCamera->cutscene && gMarioStates[0].marioObj && gCurGraphNodeObject==&gMarioStates[0].marioObj->header.gfx && !gCurGraphNodeHeldObject;}
 void fm_camera_graph(struct GraphNodeCamera *node){
@@ -244,7 +263,7 @@ Gfx *geo_fitmeter(s32 context, struct GraphNode *node, Mat4 *matrix){
     node->flags=(node->flags&0xff)|(LAYER_OPAQUE<<8);
     Gfx *list=alloc_display_list(sizeof(Gfx)*70),*p=list;
     Vtx *v=alloc_display_list(sizeof(Vtx)*12);if(!list||!v)return NULL;
-    gSPDisplayList(p++,fm_body_dl);
+    gSPDisplayList(p++,fm_appearance?fm_body_black_dl:fm_body_dl);
     gDPPipeSync(p++);gSPClearGeometryMode(p++,G_LIGHTING|G_CULL_BACK);
     gDPSetCombineMode(p++,G_CC_DECALRGBA,G_CC_DECALRGBA);
     gDPSetTextureFilter(p++,G_TF_POINT);gSPTexture(p++,65535,65535,0,G_TX_RENDERTILE,G_ON);

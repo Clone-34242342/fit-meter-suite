@@ -37,6 +37,9 @@ exact sensor package fitted to every Fit Meter revision.
   and 70000 Pa. Compensation stays within 5 Pa; temperature is 150 tenths C.
   The captured US-profile altitude screen shows 0, 2964, and 9036 respectively
   (feet). The adapters agree, and the original display is not forced to zero.
+  These checks establish adapter agreement, not exact metre/foot scaling: the
+  original LCD uses 3 feet/metre (8.56% low). See
+  [unit conversion investigation](../fitmeter-rl78-lab/UNIT_CONVERSIONS.md).
 - Existing step import, Mii preservation, native clock, audio and IR timeout
   regression checks pass. Three production-UART replay tests also pass.
 - After wireless installation, actual 3DS logs report native pressure 101325,

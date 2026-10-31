@@ -53,6 +53,7 @@ static void board_interrupt(unsigned vector){
 }
 
 static unsigned sensor_refresh_paused,normal_phase,normal_resume_phase,normal_sleep_requested;
+static int keep_display_awake;
 static unsigned imported_steps,have_imported_steps,commit_imported_steps;
 static unsigned met_probe_count,met_probe_index;
 static unsigned game_active,game_steps,game_met100=100,game_activity;
@@ -228,6 +229,26 @@ static void normal_call(unsigned address,unsigned ax){
  set_reg(RL78_Reg_AX,ax);unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),NORMAL_RETURN_PC);pc=address;
 }
 static int hardware_hook(void){
+ /* Mario's always-visible HUD is not battery powered. Refresh only the normal
+  * pages' idle countdown before native housekeeping decrements it. Connection
+  * mode 19 and its genuine IR deadline remain untouched. This is an explicit
+  * opt-in runtime policy, not a claim about physical firmware behavior. */
+ if(keep_display_awake && board_ui && !strcmp(scenario,"normal") && pc==0x7af6 && memory[0xff479]>=6 && memory[0xff479]<=16)
+  mem_put_hi(0xff81e,1200);
+ if(!strcmp(scenario,"temperature-display") && pc==0x89b9)
+  printf("{\"event\":\"temperature_input\",\"tenths_c\":%d}\n",(int16_t)get_reg(RL78_Reg_AX));
+ if(!strcmp(scenario,"temperature-display") && pc==0x89e5){
+  unsigned context=0xf0000|get_reg(RL78_Reg_HL);
+  printf("{\"event\":\"temperature_conversion\",\"preference\":%u,\"output_tenths\":%d}\n",mem_get_qi(context+1),(int16_t)mem_get_hi(context+6));
+ }
+ if(!strcmp(scenario,"altitude-display") && (pc==0x8860 || pc==0x887e)){
+  unsigned context=0xf0000|get_reg(RL78_Reg_HL);
+  printf("{\"event\":\"altitude_conversion\",\"clamped\":%s,\"preference\":%u,\"value\":%d}\n",pc==0x887e?"true":"false",mem_get_qi(context+1),(int16_t)mem_get_hi(context+6));
+ }
+ if(!strcmp(scenario,"temperature-display") && (pc==0x89f8 || pc==0x8a25)){
+  unsigned context=0xf0000|get_reg(RL78_Reg_HL);
+  printf("{\"event\":\"temperature_digits\",\"negative\":%s,\"digits\":[%u,%u,%u,%u]}\n",pc==0x8a25?"true":"false",mem_get_qi(context+2),mem_get_qi(context+3),mem_get_qi(context+4),mem_get_qi(context+5));
+ }
  if(game_active && pc==0x45e2){unsigned context=0xf0000|mem_get_hi(0xffcde);mem_put_si(context+44,game_met100);event("game_native_minute_met",context+44,game_met100);}
  if(game_active && board_ui && !strcmp(scenario,"normal") && pc==NORMAL_RETURN_PC && normal_phase==16){
   unsigned pointer=0xf0000|mem_get_hi(0xffce0);
@@ -394,12 +415,13 @@ static int hardware_hook(void){
  if(pc==0xd20e || pc==0xd143 || (pc==0x3d11 && !eeprom_enabled)){event(pc==0xd20e?"live_sensor_entry":pc==0xd143?"factory_entry":"storage_write_entry",pc,get_reg(RL78_Reg_AX));stop_reason=pc==0xd20e?"live_sensor_entry":pc==0xd143?"factory_entry":"storage_write_entry";return -1;}
  return 0;
 }
-static void usage(const char *app){fprintf(stderr,"usage: %s --firmware PATH [--scenario boot|boot-timer|normal|buzzer|connection|session|debug-dispatch|seeded-debug-session] [--rx HEX | --rx-timeout ...] [--interactive] [--finish-session] [--debugger] [--board-ui] [--watch-prerequisites] [--accel-trace CSV] [--storage-98 N] [--eeprom-in PATH] [--eeprom-out PATH] [--subcommand N] [--max-steps N] [--trace PATH] [--instructions] [--write ADDR:VALUE]\n",app);exit(2);}
+static void usage(const char *app){fprintf(stderr,"usage: %s --firmware PATH [--scenario boot|boot-timer|normal|buzzer|connection|session|debug-dispatch|seeded-debug-session|temperature-display|altitude-display] [--rx HEX | --rx-timeout ...] [--interactive] [--finish-session] [--debugger] [--board-ui] [--watch-prerequisites] [--accel-trace CSV] [--storage-98 N] [--eeprom-in PATH] [--eeprom-out PATH] [--subcommand N] [--max-steps N] [--trace PATH] [--instructions] [--write ADDR:VALUE]\n",app);exit(2);}
 int main(int argc,char **argv){
  fm_pressure_init(&pressure,101325);
  setvbuf(stdout,NULL,_IOLBF,0);
  const char *firmware=NULL,*trace_path=NULL,*eeprom_in=NULL;unsigned subcommand=0xf2,writes[64][2],nwrites=0;
  for(int i=1;i<argc;i++){
+  if(!strcmp(argv[i],"--keep-display-awake")){keep_display_awake=1;continue;}
   if(!strcmp(argv[i],"--commit-steps")){commit_imported_steps=1;continue;}
   if(!strcmp(argv[i],"--board-ui")){board_ui=1;continue;}
   if(!strcmp(argv[i],"--debugger")){live_debugger=1;continue;}
@@ -446,6 +468,11 @@ int main(int argc,char **argv){
    memory[0xff479]=18;memory[0xff20d]=255;memory[0xff492]=255;memory[0xff5dd]=1;
   }
   else if(!strcmp(scenario,"record")){pc=0x3f57;set_reg(RL78_Reg_AX,subcommand);mem_put_hi(0xff000,0xf822);}
+  /* Explicit post-sensor fixture: execute the untouched native temperature UI.
+   * --subcommand is the signed Celsius-tenths input encoded as a 16-bit word.
+   * Preference is read by native 3F57 from record 9E in the supplied EEPROM. */
+  else if(!strcmp(scenario,"temperature-display")){pc=0x89b9;set_reg(RL78_Reg_AX,subcommand&65535);}
+  else if(!strcmp(scenario,"altitude-display")){pc=0x8836;set_reg(RL78_Reg_AX,subcommand&65535);}
   else if(!strcmp(scenario,"connection"))pc=0xc966;
   else if(!strcmp(scenario,"session")){
    pc=0x67ff;
@@ -472,6 +499,7 @@ int main(int argc,char **argv){
  for(unsigned i=0;i<nwrites;i++)memory[writes[i][0]]=writes[i][1];
  printf("{\"event\":\"start\",\"scenario\":\"%s\",\"pc\":%u,\"physical_ir\":false,\"timer_model\":%s}\n",scenario,pc,!strcmp(scenario,"boot-timer")?"true":"false");
  started=1;
+ if(keep_display_awake)event("host_keep_display_awake",0xff81e,1);
  int result=setjmp(decode_jmp_buf);
  if(result)stop_reason="cpu_trap";
  else for(steps=0;steps<limit;steps++){

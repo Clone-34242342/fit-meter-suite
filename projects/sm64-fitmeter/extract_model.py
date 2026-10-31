@@ -30,10 +30,18 @@ for mat,tx in enumerate(mtex):
   base=Image.new('RGBA',im.size,(247,247,247,255));base.alpha_composite(im);im=base
   im.save(ROOT/'assets/meter/tex_meter/meter_7_gray-baked.png')
  im=im.resize((32,32),Image.Resampling.LANCZOS)
- vals=[]
- for r,g,b,a in im.getdata():
-  q=((r>>3)<<11)|((g>>3)<<6)|((b>>3)<<1)|(a>=128);vals += [q>>8,q&255]
- out.append(f'static const u8 fm_body_tex_{mat}[] = {{'+','.join(map(str,vals))+'};')
+ black=im.copy()
+ if tx==7:
+  ink=Image.open(ROOT/'assets/meter/tex_meter/meter_7.png').convert('RGBA')
+  ink.putdata([(210,210,210,a) for r,g,b,a in ink.getdata()])
+  black=Image.new('RGBA',ink.size,(30,30,30,255));black.alpha_composite(ink);black=black.resize((32,32),Image.Resampling.LANCZOS)
+ else:
+  black.putdata([(round(4+r*26/255),round(4+g*26/255),round(4+b*26/255),a) if max(r,g,b)-min(r,g,b)<18 and max(r,g,b)>120 else (r,g,b,a) for r,g,b,a in im.getdata()])
+ for prefix,picture in [('fm_body_tex',im),('fm_black_tex',black)]:
+  vals=[]
+  for r,g,b,a in picture.getdata():
+   q=((r>>3)<<11)|((g>>3)<<6)|((b>>3)<<1)|(a>=128);vals += [q>>8,q&255]
+  out.append(f'static const u8 {prefix}_{mat}[] = {{'+','.join(map(str,vals))+'};')
 cmd=[];batch=0
 for mat,vi,ids in subs:
  if mat in (2,4,6,7):continue # replace LCD/reflection layers with the live framebuffer
@@ -49,6 +57,7 @@ for mat,vi,ids in subs:
   for i in range(0,len(tri),3):cmd.append(f'gsSP1Triangle({i},{i+1},{i+2},0),')
   batch+=1
 out.append('static const Gfx fm_body_dl[]={\n'+ '\n'.join(['gsDPPipeSync(),','gsSPClearGeometryMode(G_LIGHTING | G_CULL_BACK),','gsDPSetCombineMode(G_CC_MODULATERGBA,G_CC_MODULATERGBA),','gsDPSetTextureFilter(G_TF_BILERP),','gsSPTexture(65535,65535,0,G_TX_RENDERTILE,G_ON),']+cmd+['gsSPTexture(0,0,0,G_TX_RENDERTILE,G_OFF),','gsSPSetGeometryMode(G_LIGHTING | G_CULL_BACK),','gsDPSetCombineMode(G_CC_SHADE,G_CC_SHADE),','gsSPEndDisplayList(),'])+'\n};')
+out.append(out[-1].replace('fm_body_dl','fm_body_black_dl').replace('fm_body_tex_','fm_black_tex_'))
 (ROOT/'src/fitmeter_model.inc.h').write_text('\n'.join(out)+'\n')
 report={'source_archive':'content/ui/models_data.jarc','member':'meter.jmdl','sha256':hashlib.sha256(d).hexdigest(),'vertex_buffers':[len(b['p']) for b in vbs],'triangles':sum(len(s[2])//3 for s in subs),'primary_texture_indices':mtex,'submesh_vb_indices':[s[1] for s in subs],'live_lcd_replaces_materials':[2,4,6,7]}
 (ROOT/'diagnostics/model-extraction.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))

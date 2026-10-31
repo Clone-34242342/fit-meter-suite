@@ -1,0 +1,9 @@
+{
+  "build_id": "33a9c529a3beead6",
+  "sha256": {
+    "FitMeter-Emulator-x86_64.AppImage": "17c00e5abc84d8b709b51695f2a3c401ce12def987a2bbb96aaf622fd284d01e",
+    "FitMeter-3DS-Music-x86_64.AppImage": "ba71d54f9c596da10e1e292d73cd04e13846ab379d232120291db7e9043aa74c",
+    "SM64-FitMeter-x86_64.AppImage": "3df9b70fd75bb324195ea6a9fd491b1826efb997f07968ed1215587e1f0a075f"
+  },
+  "existing_game_was_not_restarted": true
+}

@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT));from bridge import GameState,environment,Firmware
 class Integration(unittest.TestCase):
  def test_environment_and_sensor_saturation(self):
-  self.assertEqual(environment(9,1,0)[:2],(101325,230))
+  self.assertEqual(environment(9,1,0)[:2],(101325,228))
   self.assertLess(environment(9,1,10000)[0],environment(9,1,0)[0])
   self.assertLess(environment(5,1,0)[1],0)
   self.assertEqual(environment(22,2,0)[1],800)
@@ -52,6 +52,7 @@ class Integration(unittest.TestCase):
      self.assertGreater(sum(v!=0 for v in f.last_pixels[:96*40]),100, 'Sleeping HUD retained a partial clear instead of a complete frame')
     finally:f.close()
    import shutil
+   (ROOT/'diagnostics').mkdir(exist_ok=True)
    shutil.copy2(image,ROOT/'diagnostics/test-meter.eeprom.bin')
    es=[json.loads(l) for l in (Path(td)/'events').read_text().splitlines()]
    steps=[e for e in es if e.get('event')=='native_step_total'];self.assertTrue(any(e['total']==123 for e in steps),steps[-3:])

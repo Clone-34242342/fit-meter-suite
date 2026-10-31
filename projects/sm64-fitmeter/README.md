@@ -12,8 +12,9 @@ game normally to save and stop the companion. No physical device is modified.
   primary material texture slots are decoded explicitly. The original game's
   reflective material shaders are approximated with textured vertex shading.
 - Original ROM LCD output, 96×64 with four shades, appears as a 48×32 corner display
-  and on the model. Both use the same pixels. The HUD retains the last complete
-  firmware image while the native LCD sleeps, preventing partial gray clears.
+  and on the model. Both use the same pixels. The Mario companion disables the normal LCD idle timeout, so native portraits
+  and readings keep updating. The standalone emulator retains normal sleep.
+  The HUD also retains complete frames across intermediate native redraws.
   Click the corner display or press controller **L** to toggle meter controls.
   While focused, D-pad **Left / Down / Right** operate its left / middle / right
   buttons; keyboard arrows and F6/F7/F8 do the same. Hold Down or F7 to wake it.
@@ -50,6 +51,11 @@ game normally to save and stop the companion. No physical device is modified.
   Logs contain both base and local elevation as well as their combined value.
   Course temperatures are ambient estimates at local Y=0; their lapse rate uses
   the local climb, so a sky stage's already-cold ambient is not cooled twice.
+- Every original playable level/area has an explicit base temperature: see the
+  [46-area Fahrenheit table](TEMPERATURES.md) and editable `temperature_profiles.json`.
+  Snowy areas stay below freezing; values are chosen fictional settings.
+  The Celsius artwork/numeric-preference mismatch in the starter save is repaired
+  with a one-byte change and a pre-change backup.
 - Course-specific fictional ambient temperatures: snowy courses are below zero,
   desert 40°C, lava course 45°C, volcano interior 80°C. Burning requests 120°C,
   which saturates the modeled BMP085-compatible sensor at 85°C. Air temperature
@@ -144,3 +150,6 @@ The model is already compiled into the executable. The Mario AppImage bundles a
 generic starter meter EEPROM, including display resources and Mario portraits,
 and does not require an extracted Wii Fit U game. It still asks for the documented
 Fit Meter firmware and the original US SM64 ROM. Existing saves are retained.
+
+**Casing color:** Pause → Options → Fit Meter → Casing color → White / Black.
+The change applies immediately and persists in `appearance.txt` beside the meter save.

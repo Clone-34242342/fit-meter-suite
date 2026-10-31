@@ -12,7 +12,8 @@ from replay import DEFAULT_FIRMWARE
 from peripherals import LCD,pwm_pcm
 ZONE=ZoneInfo('America/New_York')
 # ROM level IDs: 1 SM64 unit = 1 cm. These are explicit fictional ambient estimates.
-TEMPERATURE={4:17,5:-10,6:21,7:14,8:40,9:23,10:-15,11:22,12:18,13:25,14:22,15:4,16:22,17:32,18:18,19:55,20:20,21:20,22:45,23:12,24:19,26:17,27:20,28:26,29:3,30:32,31:3,33:55,34:20,36:16}
+TEMPERATURE_PROFILES=json.loads((ROOT/'temperature_profiles.json').read_text())['areas']
+TEMPERATURE={(p['level'],p['area']):(p['base_f']-32)*5/9 for p in TEMPERATURE_PROFILES}
 # Fictional world-space bases, metres at each stage's Y=0; not Nintendo canon.
 # Include the separate final Bowser arena so entering the fight keeps its base.
 BASE_ALTITUDE_M={15:1500,21:2500,31:2000,34:2500}
@@ -20,8 +21,7 @@ def environment(level,area,y,burning=False):
     local_height=y*.01
     height=max(-500,min(9000,BASE_ALTITUDE_M.get(level,0)+local_height))
     pa=round(101325*max(.05,1-height/44330)**5.255)
-    ambient=TEMPERATURE.get(level,22)-(max(local_height,0)*.0065)
-    if level==22 and area==2:ambient=80-max(local_height,0)*.0065
+    ambient=TEMPERATURE.get((level,area),22)-(max(local_height,0)*.0065)
     if burning:ambient=120 # actual sensor saturates, not an imaginary unlimited barometer
     return max(30000,min(110000,pa)),max(-400,min(850,round(ambient*10))),height
 class GameState:
@@ -60,9 +60,10 @@ class GameState:
         return activity,round(self.met_sum/max(.001,self.seconds)) if self.seconds else 100,active
     def save(self):return {'day':self.day,'steps':self.steps,'last_telemetry':self.last,'units_per_meter':100,'altitude_provenance':'chosen course base elevation + local Y/100; standard atmosphere pressure','activity_provenance':'animation footfalls; assumed walking 3.5 MET / running 8.0 MET'}
 class Firmware:
-    def __init__(self,image,events):
+    def __init__(self,image,events,keep_awake=True):
         self.lcd=LCD();self.events=events;self.q=queue.Queue();self.virtual_ms=0;self.last_pixels=bytearray(96*64);self.ui_mode=18;self.sequencer_idle=False;self.tone_events=deque();self.audio_cursor=0;self.audio_frequency=0;self.audio_duty=.5;self.audio_phase=0
         args=[str(LAB/'fitmeter-lab'),'--firmware',str(DEFAULT_FIRMWARE),'--scenario','normal','--debugger','--board-ui','--clock',datetime.now(ZONE).strftime('%Y-%m-%dT%H:%M:%S'),'--eeprom-in',str(image),'--eeprom-out',str(image),'--max-steps','1000000000000']
+        if keep_awake:args.append('--keep-display-awake')
         self.p=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=events,text=True,bufsize=1)
         def read():
             for line in self.p.stdout:
@@ -111,6 +112,9 @@ def main():
     except (OSError,ValueError):saved=None
     gs=GameState(saved);gs.sample(0)
     logs=a.state_dir/'logs';logs.mkdir(exist_ok=True);stamp=datetime.now(ZONE).strftime('%Y%m%d-%H%M%S-%f');events=(logs/(stamp+'-firmware.jsonl')).open('w',buffering=1);telemetry=(logs/(stamp+'-mario.jsonl')).open('w',buffering=1)
+    from display_units import repair_temperature_units
+    repair=repair_temperature_units(image)
+    if repair:events.write(json.dumps(repair)+'\n')
     fw=Firmware(image,events);sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);sock.bind(('127.0.0.1',a.port));sock.setblocking(False)
     running=True
     def stop(*_):

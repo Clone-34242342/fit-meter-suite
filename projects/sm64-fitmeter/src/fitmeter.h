@@ -9,6 +9,8 @@ struct GraphNodeCamera;
 #ifdef __cplusplus
 extern "C" {
 #endif
+struct DjuiBase;
+void fm_settings_create(struct DjuiBase *caller);
 void fm_game_tick(void);
 void fm_filter_pad(OSContPad *pad);
 int fm_mouse_press(int x,int y,int width,int height);

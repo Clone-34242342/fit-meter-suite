@@ -1,0 +1,361 @@
+{
+  "passed": true,
+  "firmware_sha256": "8d8f0301acec2d6fdd254f5bb23d8830e70710709cb8217e6f075388c0e897b6",
+  "physical_hardware_used": false,
+  "temperature_inputs": 1251,
+  "temperature_executions": 2502,
+  "max_conversion_error_f": 0.08,
+  "temperature_examples": [
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": -400,
+      "input_tenths_c": -400,
+      "digit_readback_tenths": -400
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": -400,
+      "input_tenths_c": -400,
+      "digit_readback_tenths": -400
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 0,
+      "input_tenths_c": -178,
+      "digit_readback_tenths": 0
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": -178,
+      "input_tenths_c": -178,
+      "digit_readback_tenths": -178
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 137,
+      "input_tenths_c": -102,
+      "digit_readback_tenths": 137
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": -102,
+      "input_tenths_c": -102,
+      "digit_readback_tenths": -102
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 319,
+      "input_tenths_c": -1,
+      "digit_readback_tenths": 319
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": -1,
+      "input_tenths_c": -1,
+      "digit_readback_tenths": -1
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 320,
+      "input_tenths_c": 0,
+      "digit_readback_tenths": 320
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": 0,
+      "input_tenths_c": 0,
+      "digit_readback_tenths": 0
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 321,
+      "input_tenths_c": 1,
+      "digit_readback_tenths": 321
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": 1,
+      "input_tenths_c": 1,
+      "digit_readback_tenths": 1
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 566,
+      "input_tenths_c": 137,
+      "digit_readback_tenths": 566
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": 137,
+      "input_tenths_c": 137,
+      "digit_readback_tenths": 137
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 680,
+      "input_tenths_c": 200,
+      "digit_readback_tenths": 680
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": 200,
+      "input_tenths_c": 200,
+      "digit_readback_tenths": 200
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 770,
+      "input_tenths_c": 250,
+      "digit_readback_tenths": 770
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": 250,
+      "input_tenths_c": 250,
+      "digit_readback_tenths": 250
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 986,
+      "input_tenths_c": 370,
+      "digit_readback_tenths": 986
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": 370,
+      "input_tenths_c": 370,
+      "digit_readback_tenths": 370
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 0,
+      "output_tenths": 1850,
+      "input_tenths_c": 850,
+      "digit_readback_tenths": 1850
+    },
+    {
+      "event": "temperature_conversion",
+      "preference": 1,
+      "output_tenths": 850,
+      "input_tenths_c": 850,
+      "digit_readback_tenths": 850
+    }
+  ],
+  "altitude_executions": 24,
+  "altitude_examples": [
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": -30000,
+      "input_m": -10000,
+      "clamped_display": -9999
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": -10000,
+      "input_m": -10000,
+      "clamped_display": -9999
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": -10002,
+      "input_m": -3334,
+      "clamped_display": -9999
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": -3334,
+      "input_m": -3334,
+      "clamped_display": -3334
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": -3000,
+      "input_m": -1000,
+      "clamped_display": -3000
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": -1000,
+      "input_m": -1000,
+      "clamped_display": -1000
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": -3,
+      "input_m": -1,
+      "clamped_display": -3
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": -1,
+      "input_m": -1,
+      "clamped_display": -1
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": 0,
+      "input_m": 0,
+      "clamped_display": 0
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": 0,
+      "input_m": 0,
+      "clamped_display": 0
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": 3,
+      "input_m": 1,
+      "clamped_display": 3
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": 1,
+      "input_m": 1,
+      "clamped_display": 1
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": 300,
+      "input_m": 100,
+      "clamped_display": 300
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": 100,
+      "input_m": 100,
+      "clamped_display": 100
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": 900,
+      "input_m": 300,
+      "clamped_display": 900
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": 300,
+      "input_m": 300,
+      "clamped_display": 300
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": 3000,
+      "input_m": 1000,
+      "clamped_display": 3000
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": 1000,
+      "input_m": 1000,
+      "clamped_display": 1000
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": 9999,
+      "input_m": 3333,
+      "clamped_display": 9999
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": 3333,
+      "input_m": 3333,
+      "clamped_display": 3333
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": 10002,
+      "input_m": 3334,
+      "clamped_display": 9999
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": 3334,
+      "input_m": 3334,
+      "clamped_display": 3334
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 0,
+      "value": 30000,
+      "input_m": 10000,
+      "clamped_display": 9999
+    },
+    {
+      "event": "altitude_conversion",
+      "clamped": false,
+      "preference": 1,
+      "value": 10000,
+      "input_m": 10000,
+      "clamped_display": 9999
+    }
+  ],
+  "feet_scale_error_percent": -8.55999999999999,
+  "limits": "Post-sensor display routines, not ambient accuracy, underwater use, or Wii U graph conversion."
+}

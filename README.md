@@ -111,3 +111,13 @@ commit `8cd6e5977d9f920d51ca71f2c61801d019ed79c6` from
 https://github.com/coop-deluxe/sm64coopdx. Bundled system-component notices are in
 the AppImage runtime's `share/licenses`. Packaging provenance and dependencies
 are listed in `docs/package-manifest.json`.
+
+## Temperature and display update (alpha.3)
+
+Mario’s meter stays awake while the game runs. Every original playable area
+has an explicit [base temperature in Fahrenheit](projects/sm64-fitmeter/TEMPERATURES.md).
+The starter’s Fahrenheit-numbers/Celsius-label mismatch is repaired with a
+backup; a wrong file selection at first launch can be corrected immediately.
+See the [original firmware unit-conversion investigation](projects/fitmeter-rl78-lab/UNIT_CONVERSIONS.md):
+Fahrenheit arithmetic is accurate within 0.08°F, while the LCD's feet conversion
+uses a coarse factor of three (8.56% low in magnitude). No ROM patch was made.

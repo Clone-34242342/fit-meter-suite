@@ -1,0 +1,328 @@
+{
+  "format": "sm64-fitmeter-temperatures-v1",
+  "description": "Chosen fictional ambient temperatures at local Y=0, degrees Fahrenheit; not Nintendo canon or sensor measurements.",
+  "areas": [
+    {
+      "level": 4,
+      "course": "bbh",
+      "area": 1,
+      "name": "Haunted house and grounds",
+      "base_f": 58
+    },
+    {
+      "level": 5,
+      "course": "ccm",
+      "area": 1,
+      "name": "Snowy mountain",
+      "base_f": 14
+    },
+    {
+      "level": 5,
+      "course": "ccm",
+      "area": 2,
+      "name": "Ice slide",
+      "base_f": 23
+    },
+    {
+      "level": 6,
+      "course": "castle_inside",
+      "area": 1,
+      "name": "Main floor",
+      "base_f": 70
+    },
+    {
+      "level": 6,
+      "course": "castle_inside",
+      "area": 2,
+      "name": "Upper floors",
+      "base_f": 72
+    },
+    {
+      "level": 6,
+      "course": "castle_inside",
+      "area": 3,
+      "name": "Basement",
+      "base_f": 66
+    },
+    {
+      "level": 7,
+      "course": "hmc",
+      "area": 1,
+      "name": "Underground cavern",
+      "base_f": 57
+    },
+    {
+      "level": 8,
+      "course": "ssl",
+      "area": 1,
+      "name": "Desert outside",
+      "base_f": 104
+    },
+    {
+      "level": 8,
+      "course": "ssl",
+      "area": 2,
+      "name": "Pyramid interior",
+      "base_f": 86
+    },
+    {
+      "level": 8,
+      "course": "ssl",
+      "area": 3,
+      "name": "Eyerok chamber",
+      "base_f": 82
+    },
+    {
+      "level": 9,
+      "course": "bob",
+      "area": 1,
+      "name": "Battlefield",
+      "base_f": 73
+    },
+    {
+      "level": 10,
+      "course": "sl",
+      "area": 1,
+      "name": "Snowfield",
+      "base_f": 5
+    },
+    {
+      "level": 10,
+      "course": "sl",
+      "area": 2,
+      "name": "Igloo",
+      "base_f": 20
+    },
+    {
+      "level": 11,
+      "course": "wdw",
+      "area": 1,
+      "name": "Main basin",
+      "base_f": 72
+    },
+    {
+      "level": 11,
+      "course": "wdw",
+      "area": 2,
+      "name": "Downtown",
+      "base_f": 64
+    },
+    {
+      "level": 12,
+      "course": "jrb",
+      "area": 1,
+      "name": "Bay and cave",
+      "base_f": 64
+    },
+    {
+      "level": 12,
+      "course": "jrb",
+      "area": 2,
+      "name": "Sunken ship interior",
+      "base_f": 59
+    },
+    {
+      "level": 13,
+      "course": "thi",
+      "area": 1,
+      "name": "Huge island",
+      "base_f": 77
+    },
+    {
+      "level": 13,
+      "course": "thi",
+      "area": 2,
+      "name": "Tiny island",
+      "base_f": 80
+    },
+    {
+      "level": 13,
+      "course": "thi",
+      "area": 3,
+      "name": "Wiggler cavern",
+      "base_f": 68
+    },
+    {
+      "level": 14,
+      "course": "ttc",
+      "area": 1,
+      "name": "Clock interior",
+      "base_f": 75
+    },
+    {
+      "level": 15,
+      "course": "rr",
+      "area": 1,
+      "name": "Rainbow platforms and ship",
+      "base_f": 40
+    },
+    {
+      "level": 16,
+      "course": "castle_grounds",
+      "area": 1,
+      "name": "Castle grounds",
+      "base_f": 72
+    },
+    {
+      "level": 17,
+      "course": "bitdw",
+      "area": 1,
+      "name": "Dark World course",
+      "base_f": 50
+    },
+    {
+      "level": 18,
+      "course": "vcutm",
+      "area": 1,
+      "name": "Under the moat",
+      "base_f": 55
+    },
+    {
+      "level": 19,
+      "course": "bitfs",
+      "area": 1,
+      "name": "Fire Sea course",
+      "base_f": 131
+    },
+    {
+      "level": 20,
+      "course": "sa",
+      "area": 1,
+      "name": "Aquarium",
+      "base_f": 72
+    },
+    {
+      "level": 21,
+      "course": "bits",
+      "area": 1,
+      "name": "Sky course",
+      "base_f": 20
+    },
+    {
+      "level": 22,
+      "course": "lll",
+      "area": 1,
+      "name": "Lava field",
+      "base_f": 113
+    },
+    {
+      "level": 22,
+      "course": "lll",
+      "area": 2,
+      "name": "Volcano interior",
+      "base_f": 176
+    },
+    {
+      "level": 23,
+      "course": "ddd",
+      "area": 1,
+      "name": "Submarine dock",
+      "base_f": 66
+    },
+    {
+      "level": 23,
+      "course": "ddd",
+      "area": 2,
+      "name": "Deep sea and tunnel",
+      "base_f": 52
+    },
+    {
+      "level": 24,
+      "course": "wf",
+      "area": 1,
+      "name": "Fortress",
+      "base_f": 70
+    },
+    {
+      "level": 25,
+      "course": "ending",
+      "area": 1,
+      "name": "Ending scene",
+      "base_f": 72
+    },
+    {
+      "level": 26,
+      "course": "castle_courtyard",
+      "area": 1,
+      "name": "Courtyard",
+      "base_f": 58
+    },
+    {
+      "level": 27,
+      "course": "pss",
+      "area": 1,
+      "name": "Secret slide",
+      "base_f": 68
+    },
+    {
+      "level": 28,
+      "course": "cotmc",
+      "area": 1,
+      "name": "Metal Cap cavern",
+      "base_f": 55
+    },
+    {
+      "level": 29,
+      "course": "totwc",
+      "area": 1,
+      "name": "Wing Cap tower",
+      "base_f": 55
+    },
+    {
+      "level": 30,
+      "course": "bowser_1",
+      "area": 1,
+      "name": "Dark World battle",
+      "base_f": 50
+    },
+    {
+      "level": 31,
+      "course": "wmotr",
+      "area": 1,
+      "name": "Cloud platforms",
+      "base_f": 25
+    },
+    {
+      "level": 33,
+      "course": "bowser_2",
+      "area": 1,
+      "name": "Fire Sea battle",
+      "base_f": 149
+    },
+    {
+      "level": 34,
+      "course": "bowser_3",
+      "area": 1,
+      "name": "Sky battle",
+      "base_f": 20
+    },
+    {
+      "level": 36,
+      "course": "ttm",
+      "area": 1,
+      "name": "Mountain outside",
+      "base_f": 68
+    },
+    {
+      "level": 36,
+      "course": "ttm",
+      "area": 2,
+      "name": "Slide upper section",
+      "base_f": 60
+    },
+    {
+      "level": 36,
+      "course": "ttm",
+      "area": 3,
+      "name": "Slide middle section",
+      "base_f": 58
+    },
+    {
+      "level": 36,
+      "course": "ttm",
+      "area": 4,
+      "name": "Slide lower section",
+      "base_f": 56
+    }
+  ]
+}
