@@ -31,8 +31,9 @@ def main():
    firmware=choose('firmware','Select your Fit Meter (World).bin firmware')
    if hashlib.sha256(Path(firmware).read_bytes()).hexdigest()!='8d8f0301acec2d6fdd254f5bb23d8830e70710709cb8217e6f075388c0e897b6':raise ValueError('Unsupported firmware. This build requires the documented 64 KiB Fit Meter World image.')
    os.environ['FITMETER_FIRMWARE']=firmware
-   os.environ['FITMETER_GAME']=choose('game','Select your extracted Wii Fit U game folder (contains content)',True)
-   if not (Path(os.environ['FITMETER_GAME'])/'content/samu').is_dir():raise ValueError('The selected game folder has no content/samu directory.')
+   if mode=='emulator':
+    os.environ['FITMETER_GAME']=choose('game','Select your extracted Wii Fit U game folder (contains content)',True)
+    if not (Path(os.environ['FITMETER_GAME'])/'content/samu').is_dir():raise ValueError('The selected game folder has no content/samu directory.')
   if mode=='emulator':
    script=PROJECTS/'fitmeter-rl78-lab/emulator_window.py';state=Path(config.get('emulator_state',str(DATA/'emulator')))
    command=[sys.executable,str(script),'--state-dir',str(state),*args]
@@ -42,13 +43,10 @@ def main():
   elif mode=='mario':
    rom=choose('rom','Select your US Super Mario 64 ROM');os.environ['SM64_ROM']=rom
    if hashlib.md5(Path(rom).read_bytes()).hexdigest()!='20b854b239203baf6c961b850a4a51a2':raise ValueError('Expected the original US Super Mario 64 ROM in z64 byte order.')
-   # Initialize game text/sample portrait via the original firmware, using local assets.
+   # The executable includes its meter model; a generic bundled EEPROM supplies
+   # display resources and Mario portraits without a Wii Fit U game dump.
    seed=PROJECTS/'sm64-fitmeter/assets/initial-meter.eeprom.bin'
-   if not seed.exists():
-    seed.parent.mkdir(parents=True,exist_ok=True)
-    subprocess.run([sys.executable,str(PROJECTS/'fitmeter-rl78-lab/meter_control.py'),'pair','--image',str(seed),'--output',str(DATA/'seed-initialization')],check=True,stdout=subprocess.DEVNULL)
-    portrait=PROJECTS/'sm64-fitmeter/assets/mario-portrait/import.json'
-    subprocess.run([sys.executable,str(PROJECTS/'fitmeter-rl78-lab/meter_control.py'),'import','--image',str(seed),'--import-file',str(portrait),'--output',str(DATA/'portrait-initialization')],check=True,stdout=subprocess.DEVNULL)
+   if not seed.is_file() or seed.stat().st_size!=65536:raise ValueError('The bundled starter meter image is missing or damaged.')
    state=config.get('mario_state',str(Path.home()/'.local/share/sm64-fitmeter'))
    command=[sys.executable,str(PROJECTS/'sm64-fitmeter/launch.py'),'--state-dir',state,*args]
   else:raise ValueError('Unknown app')

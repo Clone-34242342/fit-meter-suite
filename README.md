@@ -43,12 +43,14 @@ The main bridge is version 1.68. The older research program is retained for refe
 ## Required local files
 
 No Nintendo firmware ROM, SM64 ROM, full Wii U game, soundtrack, personal Mii
-capture, activity save or recorded device traffic is included.
+capture, personal activity save or recorded device traffic is included. A generic
+starter meter image with placeholder registration and Mario portraits is bundled.
 
 On first use, the Linux launcher asks for your own:
 
 - Documented 64 KiB **Fit Meter (World).bin** (SHA-256 is checked).
-- Extracted Wii Fit U folder containing `content/samu` for text/setup assets.
+- Extracted Wii Fit U folder containing `content/samu` only for standalone lab
+  operations that extract game resources. **The Mario app does not require it.**
 - Original US SM64 ROM in z64 byte order for the Mario mod (MD5 checked).
 - A FLAC directory for music, if using the music companion.
 

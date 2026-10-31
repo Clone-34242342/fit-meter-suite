@@ -19,3 +19,5 @@ projects/*/assets/game-setup/
 projects/*/assets/little-mac/
 projects/sm64-fitmeter/assets/initial-*
 projects/sm64-fitmeter/runtime/
+
+!projects/sm64-fitmeter/assets/initial-meter.eeprom.bin

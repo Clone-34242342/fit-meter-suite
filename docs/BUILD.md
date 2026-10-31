@@ -36,6 +36,11 @@ profile rather than using historical Little Mac registration references.
 
 ## Mario build
 
+The Mario AppImage includes the compiled meter model and a generic starter meter
+EEPROM with its display resources and Mario portrait banks. Playing the mod does
+not require a Wii Fit U dump. Only regenerating those game-derived assets requires
+the original game files. The firmware and US SM64 ROM remain user inputs.
+
 Use the pinned upstream checkout and the integration patch. Put your US z64 ROM
 at work/sm64coopdx/baserom.us.z64 (or set up its symlink). The generated static meter
 mesh header is retained, so rebuilding does not require extracting it again.

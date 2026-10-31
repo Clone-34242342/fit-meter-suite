@@ -32,5 +32,6 @@
   "physical_3ds_or_ir_used": false,
   "packaged_mario_game_entered_level": true,
   "packaged_mario_cold_setup_succeeded": true,
-  "user_game_save_used_for_test": false
+  "user_game_save_used_for_test": false,
+  "mario_requires_wii_fit_u_dump": false
 }

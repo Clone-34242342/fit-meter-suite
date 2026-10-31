@@ -1,5 +1,3 @@
-> **Release status:** See the [suite README](../../README.md) for current support, security limits and packaging. The detailed chronology below includes superseded experiments. Personal capture assets are omitted.
-
 # Super Mario 64 Fit Meter
 
 A compiled Linux SM64CoopDX build connected to the original Wii Fit U Fit Meter
@@ -139,3 +137,10 @@ controller hardware was not exercised. Native tests cover 123 exact
 steps, an 8-MET minute, LCD output, and compensated pressure at −10°C, 40°C and
 85°C. The game was launched on a separate X display; actual keyboard movement
 produced footfalls in telemetry and saved counts. No physical IR was transmitted.
+
+## Portable Mario package
+
+The model is already compiled into the executable. The Mario AppImage bundles a
+generic starter meter EEPROM, including display resources and Mario portraits,
+and does not require an extracted Wii Fit U game. It still asks for the documented
+Fit Meter firmware and the original US SM64 ROM. Existing saves are retained.
