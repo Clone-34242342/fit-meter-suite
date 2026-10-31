@@ -1,0 +1,491 @@
+/* Original firmware execution harness, GPL-3.0-or-later.
+ * Hooked hardware functions are reported; no modeled protocol decision replaces firmware. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdarg.h>
+#include <ctype.h>
+#include "vendor/cpu.h"
+#include "vendor/mem.h"
+#include "../emu_runtime.h"
+#include "clock_model.h"
+#include "pressure_model.h"
+static FmPressure pressure;
+#define printf emu_engine_printf
+#define puts emu_engine_puts
+/* Out-of-ROM trampoline: 1000 is real math code reached by minute ISR. */
+#define NORMAL_RETURN_PC 0xefff0
+static unsigned long long steps,limit=100000;
+static FILE *trace_file;
+static unsigned executing_pc,hits[65536],rx_index,rx_count,tx_count;
+static unsigned char rx_frames[64][1024];static unsigned rx_sizes[64],rx_status[64];
+static const char *scenario="boot",*stop_reason="step_limit";
+static int instruction_trace,interactive,watch_prerequisites,started;
+static unsigned timer_events,timer_wait_completions,storage_98;
+static int finish_session,live_debugger,debugger_active;
+static unsigned debugger_budget;
+static unsigned char lcd_bytes[1024];
+static unsigned lcd_count;
+static int board_ui,tick_mode;
+static unsigned long long virtual_ms,tick_target,ir_last_tick_irq;
+static int board_ir_wait_active,board_ir_receive_status;
+static uint64_t board_us,interval_due_us,rtc_due_us,tau6_due_us;
+static unsigned interval_running,interval_ready,interval_count,tau6_running;
+static uint32_t board_cpu_hz(void){return fm_cpu_hz(memory[0xc2],memory[0xf00a8],memory[0xfffa4]);}
+static uint64_t board_tau_period(unsigned channel){
+ unsigned address=channel<4?0xfff18+2*channel:0xfff60+2*channel;
+ return fm_timer_us(fm_tau_hz(board_cpu_hz(),mem_get_hi(0xf01b6),mem_get_hi(0xf0190+2*channel)),mem_get_hi(address));
+}
+static uint64_t board_next_event(void){
+ uint64_t next=board_us+1000;
+ if(interval_due_us>board_us && interval_due_us<next)next=interval_due_us;
+ if(tau6_due_us>board_us && tau6_due_us<next)next=tau6_due_us;
+ return next;
+}
+static void board_advance(uint64_t us){
+ board_us+=us;virtual_ms=board_us/1000;
+ if(rtc_due_us && board_us>=rtc_due_us){
+  uint64_t period=(memory[0xfff9d]&7)==1?500000:1000000;
+  memory[0xfffe3]|=2;rtc_due_us+=(1+(board_us-rtc_due_us)/period)*period;
+ }
+}
+static void board_interrupt(unsigned vector){
+ unsigned psw=get_reg(RL78_Reg_PSW),sp=get_reg(RL78_Reg_SP);
+ set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),pc);
+ mem_put_qi(0xf0000|((sp-1)&65535),psw);set_reg(RL78_Reg_PSW,psw&~RL78_PSW_IE);pc=mem_get_hi(vector);
+}
+static unsigned sensor_refresh_paused,normal_phase,normal_resume_phase,normal_sleep_requested;
+static unsigned imported_steps,have_imported_steps;
+static unsigned requested_activity=255,motion_mode,motion_enabled,sensor_samples;
+static unsigned long long sensor_next_tick=32;
+static unsigned pose_preview,lcd_wake_latched,lcd_wake_resume;
+static unsigned last_step_total,last_step_writer,system_steps_resume,system_steps_initialized;
+static uint32_t system_steps_day;
+static const int gait_wave[32]={0,195,383,556,707,831,924,981,1000,981,924,831,707,556,383,195,0,-195,-383,-556,-707,-831,-924,-981,-1000,-981,-924,-831,-707,-556,-383,-195};
+static unsigned char accel_regs[64];
+static void sensor_sample(void){
+ unsigned period=motion_mode==2?333:500;unsigned phase=(unsigned)((virtual_ms%period)*32/period);int delta=motion_mode?gait_wave[phase]*(6000)/1000:0;
+ int xyz[3]={delta/5,delta/8,8192+delta};
+ for(unsigned i=0;i<3;i++){unsigned value=(unsigned)(xyz[i]&65535);accel_regs[0x28+i*2]=value;accel_regs[0x29+i*2]=value>>8;}
+}
+static unsigned requested_page=255,clock_enabled,clock_initial[6],clock_last_second=999;
+
+static unsigned held_buttons,accel_command,accel_phase,accel_reg;
+static unsigned gpio_value(unsigned a,unsigned v){
+ if(a==0xfff02)return (v|0x60)&~((held_buttons&1?0x20:0)|(held_buttons&2?0x40:0));
+ if(a==0xfff0e)return (v|0x80)&~(held_buttons&4?0x80:0);
+ return v;
+}
+
+static const char *eeprom_output_path;
+static unsigned char virtual_eeprom[65536];
+static int eeprom_enabled;
+#include "activity_history.h"
+static unsigned eeprom_reads,eeprom_writes;
+static void event(const char *type,unsigned address,unsigned value){
+ printf("{\"event\":\"%s\",\"step\":%llu,\"pc\":%u,\"address\":%u,\"value\":%u,\"virtual_ms\":%llu}\n",type,steps,executing_pc,address,value,virtual_ms);
+}
+void opcodes_error_handler(const char *f,...){va_list a;va_start(a,f);vfprintf(stderr,f,a);va_end(a);}
+void lab_write(unsigned a,unsigned v){
+ if(board_ui && motion_enabled && normal_phase>=2){unsigned pointer=0xf0000|mem_get_hi(0xffce0);if(a>=pointer && a<pointer+4)last_step_writer=executing_pc;}
+
+ if(live_debugger && (a==0xffff1 || a==0xffff3) && !(memory[0xf00e8]&0x80)){
+  uint32_t x=memory[0xffff0]|((unsigned)memory[0xffff1]<<8),y=memory[0xffff2]|((unsigned)memory[0xffff3]<<8),product=x*y;
+  if(memory[0xf00e8]&0x40)product=(uint32_t)((int32_t)(int16_t)x*(int32_t)(int16_t)y);
+  memory[0xffff6]=product;memory[0xffff7]=product>>8;memory[0xffff4]=product>>16;memory[0xffff5]=product>>24;
+ }
+ if(live_debugger && a==0xf00e8 && (v&0x81)==0x81){
+  uint32_t dividend=(uint32_t)memory[0xffff0]|((uint32_t)memory[0xffff1]<<8)|((uint32_t)memory[0xffff2]<<16)|((uint32_t)memory[0xffff3]<<24);
+  uint32_t divisor=(uint32_t)memory[0xffff6]|((uint32_t)memory[0xffff7]<<8)|((uint32_t)memory[0xffff4]<<16)|((uint32_t)memory[0xffff5]<<24);
+  uint32_t quotient=divisor?dividend/divisor:UINT32_MAX,remainder=divisor?dividend%divisor:dividend;
+  for(unsigned i=0;i<4;i++){memory[0xffff0+i]=quotient>>(8*i);memory[0xf00e0+i]=remainder>>(8*i);}
+  memory[a]=v&~1u;
+ }
+ /* TAU06 runs independently of the current foreground task. TS0 starts it;
+  * TT0 stops it. Rewriting TS while enabled does not restart the counter. */
+ if(board_ui && !strcmp(scenario,"normal") && (a==0xf01b2 || a==0xf01b4) && (v&0x40))event("tau06_control",a,v);
+ if(board_ui && !strcmp(scenario,"normal") && a==0xf01b2 && (v&0x40) && !tau6_due_us)tau6_due_us=board_us+board_tau_period(6);
+ if(board_ui && !strcmp(scenario,"normal") && a==0xf01b4 && (v&0x40))tau6_due_us=0;
+ if(board_ui && a==0xfff9d){
+  unsigned ct=v&7;rtc_due_us=(v&0x80) && (ct==1 || ct==2)?board_us+(ct==1?500000:1000000):0;
+ }
+ if(board_ui && a==0xff47d && executing_pc==0x1a1c)event("native_clock_minute",a,v);
+ if(board_ui && a==0xfff91){
+  uint64_t period=fm_interval_us(mem_get_hi(0xfff90),memory[0xf00f3]);
+  interval_due_us=period?board_us+period:0;
+ }
+ /* E2A/E3B switch CKC.CSS and poll CKC.CLS. Immediate
+  * completion is a focused peripheral model, not oscillator startup timing. */
+ if(board_ui && a==0xfffa4)memory[a]=(v&0x7f)|((v&0x40)<<1);
+ if(board_ui && a==0xfff30 && (v&0x80)){memory[a]=v&0x7f;memory[0xfff1e]=(900u<<6)&255;memory[0xfff1f]=(900u<<6)>>8;}
+ if(board_ui && a==0xfff02 && (v&2))accel_phase=0;
+ if(board_ui && a==0xfff10 && executing_pc>=0x6f0c && executing_pc<0x702f){
+  if(!accel_phase){accel_command=v;accel_reg=v&63;accel_phase=1;memory[a]=0;}
+  else{memory[a]=(accel_command&0x80)?accel_regs[accel_reg]:0;
+   if(!(accel_command&0x80))accel_regs[accel_reg]=v;
+   if(accel_command&0x40)accel_reg=(accel_reg+1)&63;
+  }
+  memory[0xfffe1]|=0x20;
+ }
+ if(board_ui && started && a==0xff484)event("native_animation_phase",a,v);
+ if(board_ui && started && a==0xff479)event(!strcmp(scenario,"normal") && normal_phase==0?"normal_initialization_mode":"normal_ui_mode",a,v);
+ if(board_ui && started && (a==0xffc6a || a==0xff76e || a==0xff820))event(a==0xffc6a?"firmware_button_event":a==0xff76e?"factory_state":"firmware_ui_event",a,v);
+ if(live_debugger && a==0xfff10 && (executing_pc==0x8231 || executing_pc==0x829a)){
+  if(lcd_count<sizeof lcd_bytes)lcd_bytes[lcd_count++]=v;
+  memory[0xfffe1]|=0x20; /* Explicit instantaneous CSI completion, not calibrated SPI timing. */
+ }
+ if(started && watch_prerequisites && (a==0xffc52 || a==0xffc4d || a==0xffc4b))event("prerequisite_write",a,v);
+ if(trace_file && !board_ui && ((a>=0xff000 && a<0xffee0)||a>=0xfff00 || (a>=0xf0000 && a<0xf1000)))fprintf(trace_file,"{\"event\":\"write\",\"step\":%llu,\"pc\":%u,\"address\":%u,\"value\":%u}\n",steps,executing_pc,a,v);
+}
+unsigned lab_read(unsigned a,unsigned v){
+ /* RL78/G13 TS0 and TT0 read as zero, not the previous trigger write. */
+ if(board_ui && a>=0xf01b2 && a<=0xf01b5)return 0;
+ return live_debugger?gpio_value(a,v):v;
+}
+static unsigned stack_word(unsigned offset){return mem_get_hi(0xf0000 | ((get_reg(RL78_Reg_SP)+offset)&65535));}
+static void return_from_hook(void){unsigned sp=get_reg(RL78_Reg_SP);pc=mem_get_psi(sp|0xf0000);set_reg(RL78_Reg_SP,(sp+4)&65535);}
+static void hex_event(const char *type,unsigned pointer,unsigned count){
+ printf("{\"event\":\"%s\",\"step\":%llu,\"pc\":%u,\"hex\":\"",type,steps,executing_pc);
+ for(unsigned i=0;i<count;i++){printf("%02x",mem_get_qi((pointer+i)&0xfffff));}
+ puts("\"}");
+}
+static void clock_state(void){
+ if(!clock_enabled || normal_phase==0 || normal_phase==9 || normal_phase==10 || mem_get_hi(0xff482)<2000 || !memory[0xff480] || !memory[0xff47f])return;
+ unsigned context=0xf0000|mem_get_hi(0xffcde);
+ unsigned seconds=((memory[context+325]%5)*256+mem_get_hi(context+304))*3/64;
+ if(seconds==clock_last_second)return;
+ clock_last_second=seconds;
+ printf("{\"event\":\"clock_state\",\"year\":%u,\"month\":%u,\"day\":%u,\"hour\":%u,\"minute\":%u,\"second\":%u,\"virtual_ms\":%llu}\n",mem_get_hi(0xff482),memory[0xff480],memory[0xff47f],memory[0xff47e],memory[0xff47d],seconds,virtual_ms);
+}
+static void debugger_state(void){
+ clock_state();
+ if(board_ui)printf("{\"event\":\"native_task_state\",\"sequencer_idle\":%u,\"sequencer_countdown\":%u,\"ir_pending\":%u,\"sequence_index\":%u,\"sequence_length\":%u}\n",memory[0xff5dd],mem_get_hi(0xff5de),memory[0xff5c8],mem_get_hi(0xff7f0),memory[0xff7ec]);
+ if(trace_file)fflush(trace_file);
+ printf("{\"event\":\"debugger_paused\",\"pc\":%u,\"steps\":%llu,\"ax\":%u,\"bc\":%u,\"de\":%u,\"hl\":%u,\"sp\":%u,\"psw\":%u,\"port2\":%u,\"port14\":%u}\n",pc,steps,get_reg(RL78_Reg_AX),get_reg(RL78_Reg_BC),get_reg(RL78_Reg_DE),get_reg(RL78_Reg_HL),get_reg(RL78_Reg_SP),get_reg(RL78_Reg_PSW),gpio_value(0xfff02,memory[0xfff02]),gpio_value(0xfff0e,memory[0xfff0e]));
+ if(board_ui)printf("{\"event\":\"board_state\",\"virtual_ms\":%llu,\"button_event\":%u,\"factory_state\":%u,\"sensor_refresh_paused\":%u,\"virtual_step_count\":%lu,\"motion_mode\":%u,\"sensor_samples\":%u}\n",virtual_ms,memory[0xffc6a],memory[0xff76e],sensor_refresh_paused,mem_get_si(0xf0000|mem_get_hi(0xffce0)),motion_mode,sensor_samples);
+}
+static int debugger_command(void){
+ if(virtual_ms%1000==0)debugger_state();
+ if(!emu_engine_yield(virtual_ms,pc,steps)){stop_reason="emulation_toggled_off";return -1;}
+ held_buttons=emu_engine_buttons();tick_mode=1;tick_target=virtual_ms+10;debugger_budget=500000;return 0;
+}
+static void normal_call(unsigned address,unsigned ax){
+ set_reg(RL78_Reg_AX,ax);unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),NORMAL_RETURN_PC);pc=address;
+}
+static int hardware_hook(void){
+ if(board_ui && pc==0x887e)printf("{\"event\":\"native_altitude_display\",\"value\":%d,\"virtual_ms\":%llu}\n",(int16_t)mem_get_hi((0xf0000|get_reg(RL78_Reg_HL))+6),virtual_ms);
+ if(board_ui && pc==0x1578)printf("{\"event\":\"native_altitude_initial\",\"value\":%ld,\"virtual_ms\":%llu}\n",(long)(int32_t)((unsigned)get_reg(RL78_Reg_BC)|((unsigned)get_reg(RL78_Reg_DE)<<16)),virtual_ms);
+ if(board_ui && (pc==0x1dc || pc==0x156d))printf("{\"event\":\"native_pressure\",\"pascals\":%u,\"temperature_tenths_c\":%d,\"virtual_ms\":%llu}\n",(unsigned)get_reg(RL78_Reg_BC)|((unsigned)get_reg(RL78_Reg_DE)<<16),(int16_t)mem_get_hi(0xff5ae),virtual_ms);
+ if(board_ui && pc==0x7192 && memory[0xff820])printf("{\"event\":\"ui_input_dispatch\",\"input\":%u,\"mode\":%u,\"virtual_ms\":%llu}\n",memory[0xff820],memory[0xff479],virtual_ms);
+ if(board_ui && pc==0x27b)printf("{\"event\":\"native_button_sample\",\"held\":%u,\"state\":%u,\"debounce\":%u,\"virtual_ms\":%llu}\n",held_buttons,memory[0xff114],memory[0xff117],virtual_ms);
+ if(board_ui && !strcmp(scenario,"normal") && (pc==0xc966 || pc==0x67ff))emu_engine_ir_mode(1,virtual_ms);
+ if(board_ui && !strcmp(scenario,"normal") && pc==0x6802)emu_engine_ir_mode(0,virtual_ms);
+ if(eeprom_enabled && !activity_building && pc==0x3d11){
+  unsigned record=get_reg(RL78_Reg_AX),mode=stack_word(6),pointer=0xf0000|stack_word(4),length=record<221?mem_get_hi((mode==1?0x244e:0x20da)+record*4):0;
+  printf("{\"event\":\"native_record_write\",\"record\":%u,\"command\":%u,\"bank\":%u,\"segment\":%u,\"mode\":%u,\"hex\":\"",record,memory[0xffc52],mem_get_hi(0xffc54),memory[0xffc56],mode);
+  if(length<=4096)for(unsigned i=0;i<length;i++)printf("%02x",mem_get_qi(pointer+i));
+  puts("\"}");
+ }
+
+ if(!strcmp(scenario,"record") && pc==0x1000){unsigned n=get_reg(RL78_Reg_BC);if(n>4096){stop_reason="record_length_invalid";return -1;}hex_event("native_record_readback",0xff822,n);stop_reason="record_readback";return -1;}
+
+ if(board_ui && !strcmp(scenario,"normal") && pc==NORMAL_RETURN_PC){
+  if(normal_phase==24){
+   if(activity_cursor<activity_minutes){
+    unsigned code=activity_code(activity_cursor++,activity_minutes);
+    mem_put_si((0xf0000|mem_get_hi(0xffcde))+44,(code+10)*10);
+    normal_call(0x45e2,0);return 1;
+   }
+   mem_put_si((0xf0000|mem_get_hi(0xffcde))+44,activity_saved_met);
+   unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-2)&65535);mem_put_hi(0xf0000|((sp-2)&65535),0);
+   normal_phase=25;normal_call(0x6616,mem_get_hi(0xff742));return 1;
+  }
+  if(normal_phase==25){
+   set_reg(RL78_Reg_SP,(get_reg(RL78_Reg_SP)+2)&65535);activity_building=0;normal_phase=activity_resume;
+   printf("{\"event\":\"activity_history_ready\",\"estimated\":true,\"day\":%u,\"minutes\":%u}\n",activity_day,activity_minutes);emu_engine_activity_applied(activity_day,activity_minutes);return 1;
+  }
+  if(normal_phase==22){normal_phase=system_steps_resume;return 1;}
+  if(normal_phase==16 || normal_phase==17){
+   if(normal_phase==16)emu_engine_ir_mode(0,virtual_ms);
+   uint32_t day,total;unsigned pointer=0xf0000|mem_get_hi(0xffce0);
+   uint16_t hours[24];uint32_t source_day;unsigned minute;
+   if(memory[0xff479]>=6 && memory[0xff479]<=20 && emu_engine_step_hours(&source_day,hours,&minute) && activity_begin(source_day,hours,minute,normal_phase)){
+    normal_phase=24;return 1;
+   }
+   if(memory[0xff479]>=6 && memory[0xff479]<=20 && emu_engine_system_steps(&day,&total,normal_phase==17 && memory[0xff5c8]) && (!system_steps_initialized || day!=system_steps_day || total!=mem_get_si(pointer))){
+    unsigned before=mem_get_si(pointer);mem_put_si(pointer,total);last_step_total=total;
+    system_steps_initialized=1;system_steps_day=day;
+    emu_engine_steps_applied(day,before,total);
+    system_steps_resume=normal_phase;normal_phase=22;normal_call(0x4a0d,0);return 1;
+   }
+  }
+  if(normal_phase==18){normal_phase=lcd_wake_resume;return 1;}
+  if(normal_phase==19){interval_ready=1;mem_put_hi(0xfff90,0x81ff);memory[0xfffe7]&=~4;normal_phase=7;if(memory[0xff5a3])normal_call(0x7192,0);else normal_call(0x799e,18);return 1;}
+  if(memory[0xff810]!=1 && memory[0xff810]!=2)lcd_wake_latched=0;
+  if(normal_phase>=2 && normal_phase<=7 && memory[0xff810]==2 && !lcd_wake_latched){
+   /* The native interval ISR now performs the actual clock-ready 1 -> 2
+    * transition. Keep only the display backend's original E1 AF command. */
+   lcd_wake_latched=1;lcd_wake_resume=normal_phase;normal_phase=18;
+   event("native_interval_lcd_ready",0x8505,2);normal_call(0x8505,0);return 1;
+  }
+  if(normal_phase==17){normal_phase=16;normal_call(0x67cd,0);return 1;}
+  if(normal_phase==16){
+   emu_engine_ir_mode(0,virtual_ms);
+   uint64_t period=fm_interval_us(mem_get_hi(0xfff90),memory[0xf00f3]);
+   uint64_t target=period?board_next_event():board_us+1000;
+   board_advance(target-board_us);
+   normal_phase=6;if(virtual_ms>=tick_target)debugger_budget=0;return 1;
+  }
+  if(normal_phase==13){normal_phase=14;normal_call(0xa6d6,0);return 1;}
+  if(normal_phase==14){normal_phase=normal_resume_phase;
+   unsigned total=mem_get_si(0xf0000|mem_get_hi(0xffce0));
+   if(total!=last_step_total){printf("{\"event\":\"native_step_total\",\"total\":%u,\"delta\":%d,\"writer_pc\":%u,\"virtual_ms\":%llu}\n",total,(int)total-(int)last_step_total,last_step_writer,virtual_ms);last_step_total=total;}
+   if(sensor_samples%64==0){unsigned c=0xf0000|mem_get_hi(0xffcde);printf("{\"event\":\"sensor_pipeline\",\"virtual_ms\":%llu,\"samples\":%u,\"x\":%d,\"y\":%d,\"z\":%d,\"filtered\":%ld,\"edges\":%u,\"state\":%u,\"pending\":%u,\"period\":%u,\"gate\":%u}\n",virtual_ms,sensor_samples,(int16_t)mem_get_hi(c+276),(int16_t)mem_get_hi(c+278),(int16_t)mem_get_hi(c+280),(long)(int32_t)mem_get_si(0xff2fe),memory[0xff306],memory[c+332],memory[c+334],memory[0xff30d],memory[c+337]);}
+   return 1;}
+  if(motion_enabled && normal_phase>=2 && normal_phase<=7 && virtual_ms>=sensor_next_tick){sensor_next_tick+=32;sensor_samples++;sensor_sample();normal_resume_phase=normal_phase;normal_phase=13;normal_call(0x6d97,0);return 1;}
+  if(requested_activity!=255 && normal_phase>=2 && normal_phase<=7){unsigned pose=requested_activity;requested_activity=255;mem_put_hi(0xff804,pose==1?100:pose==2?300:0);unsigned context=0xf0000|mem_get_hi(0xffcde);mem_put_hi(context+200,pose==3?mem_get_hi(0xff490):0);event("synthetic_pose_input",pc,pose);}
+  if(requested_page!=255){unsigned mode=requested_page;requested_page=255;normal_resume_phase=normal_phase;normal_phase=8;normal_call(0x799e,mode);event("debugger_page_selected",pc,mode);return 1;}
+  if(normal_sleep_requested){normal_sleep_requested=0;normal_resume_phase=normal_phase;normal_phase=8;normal_call(0x799e,18);return 1;}
+  if(normal_phase==8){normal_phase=normal_resume_phase;return 1;}
+
+  if(normal_phase==0){normal_phase=23;normal_call(0x5f70,0);return 1;}
+  if(normal_phase==23){normal_phase=9;normal_call(0x54d6,0);return 1;}
+  if(normal_phase==9){ /* Read the actual registration byte using native record reader. */
+   unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-2)&65535);mem_put_hi(0xf0000|((sp-2)&65535),0xf492);normal_call(0x3f57,0x97);normal_phase=1;
+  }else if(normal_phase==1){set_reg(RL78_Reg_SP,(get_reg(RL78_Reg_SP)+2)&65535);if(have_imported_steps)mem_put_si(0xf0000|mem_get_hi(0xffce0),imported_steps);last_step_total=mem_get_si(0xf0000|mem_get_hi(0xffce0));
+   event("normal_meter_ready",pc,memory[0xff492]);
+   if(clock_enabled){memory[0xffe96]=0;for(unsigned i=0;i<5;i++)memory[0xffe97+i]=clock_initial[i];normal_phase=10;normal_call(0x6a99,0);}
+   else{normal_phase=19;normal_call(0x8403,0);}}
+  else if(normal_phase==10){
+   unsigned context=0xf0000|mem_get_hi(0xffcde),ticks=clock_initial[5]*64/3;
+   mem_put_hi(context+304,ticks%256);memory[context+325]=ticks/256;
+   normal_phase=19;normal_call(0x8403,0);
+  }
+  else if(normal_phase==7){normal_phase=20;normal_call(0x7192,0);}
+  else if(normal_phase==6){normal_phase=20;normal_call(0x7192,0);}
+  else if(normal_phase==20){normal_phase=21;normal_call(0x14f7,0);}
+  else if(normal_phase==21){normal_phase=4;normal_call(0x15cc,0);}
+  else if(normal_phase==4){normal_phase=5;normal_call(0xa502,0);}
+  else{normal_phase=17;normal_call(0x5d32,0); /* Native deferred-task dispatcher, main 14DC. */}
+  return 1;
+ }
+
+ if(board_ui && pc==0xdff4){event("firmware_factory_complete",pc,0);stop_reason="factory_complete_stop";return -1;}
+ if(board_ui && pc==0xd241){sensor_refresh_paused=get_reg(RL78_Reg_HL)>>8;event("sensor_refresh_state",pc,sensor_refresh_paused);}
+ if(live_debugger && pc==0xa9d){
+  emu_engine_tone(mem_get_hi(0xfff18)+1,mem_get_hi(0xfff1a)+1,fm_tau_hz(board_cpu_hz(),mem_get_hi(0xf01b6),mem_get_hi(0xf0190)));
+  unsigned period=mem_get_hi(0xfff18)+1,duty=mem_get_hi(0xfff1a)+1;
+  printf("{\"event\":\"buzzer_pwm\",\"step\":%llu,\"period\":%u,\"duty_ticks\":%u,\"clock_hz\":%u,\"virtual_ms\":%llu}\n",steps,period,duty,fm_tau_hz(board_cpu_hz(),mem_get_hi(0xf01b6),mem_get_hi(0xf0190)),virtual_ms);
+ }
+ if(live_debugger && pc==0xad8){emu_engine_tone(0,0,0);event("buzzer_off",pc,0);}
+
+ if(live_debugger && (pc==0x8255 || pc==0x82be)){emu_engine_lcd(pc==0x82be,lcd_bytes,lcd_count);lcd_count=0;}
+
+ if(!strcmp(scenario,"boot") || !strcmp(scenario,"boot-timer"))return 0;
+ if(pc==0x6802){event("session_return",pc,get_reg(RL78_Reg_BC));if(get_reg(RL78_Reg_BC)!=0xda && !finish_session && strcmp(scenario,"normal")){stop_reason="session_return";return -1;}}
+ if(finish_session && pc==0x851b){event("modeled_display_control",pc,get_reg(RL78_Reg_AX));return_from_hook();return 1;}
+ if(finish_session && pc==0x183e && memory[0xff5c9]==3){event("erase_completed_reinitialization",pc,0);stop_reason="erase_completed_reinitialization";return -1;}
+ if(finish_session && pc==0x6a6d){stop_reason="sync_finalization_wait";return -1;}
+ if(pc==0x666c && board_ui && !strcmp(scenario,"normal")  ){
+  if(board_ir_wait_active){board_ir_wait_active=0;event("modeled_ir_receive_timeout_completed",pc,0);set_reg(RL78_Reg_BC,board_ir_receive_status);return_from_hook();return 1;}
+  unsigned duration=stack_word(6);if(duration>3000)duration=3000;
+  unsigned char received[1024];unsigned capacity=stack_word(4);if(capacity>sizeof received)capacity=sizeof received;
+  unsigned waited=0;int count=emu_engine_receive(received,capacity,duration,&waited);
+  if(count<0){stop_reason="emulation_toggled_off";return -1;}
+  board_ir_receive_status=count?1:2;
+  if(count){unsigned pointer=0xf0000|get_reg(RL78_Reg_AX);mem_put_blk(pointer,received,count);rx_index++;hex_event("injected_ir_receive",pointer,count);}
+  duration=waited;
+  event("modeled_ir_receive_wait_ms",pc,duration);board_ir_wait_active=1;
+  unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),pc);set_reg(RL78_Reg_AX,duration?duration:1);pc=0xe17;return 1;
+ }
+ if(pc==0x666c){
+  unsigned pointer=0xf0000|get_reg(RL78_Reg_AX),capacity=stack_word(4);
+  if(interactive){
+   char line[4096];printf("{\"event\":\"ir_receive_wait\",\"step\":%llu,\"pc\":%u,\"address\":%u,\"value\":%u,\"timeout_units\":%u,\"byte_timeout_units\":%u}\n",steps,executing_pc,pointer,capacity,stack_word(6),stack_word(8));
+   if(!fgets(line,sizeof line,stdin)){stop_reason="controller_closed";return -1;}
+   line[strcspn(line,"\r\n")]=0;
+   if(!strcmp(line,"timeout")){event("modeled_rx_timeout",pointer,capacity);set_reg(RL78_Reg_BC,2);}
+   else{size_t len=strlen(line);if(len%2 || len/2>capacity){stop_reason="interactive_rx_invalid";return -1;}
+    for(size_t i=0;i<len/2;i++){unsigned value;if(!isxdigit((unsigned char)line[2*i]) || !isxdigit((unsigned char)line[2*i+1]) || sscanf(line+2*i,"%2x",&value)!=1){stop_reason="interactive_rx_invalid";return -1;}mem_put_qi(pointer+i,value);}
+    rx_index++;hex_event("injected_ir_receive",pointer,len/2);set_reg(RL78_Reg_BC,1);
+   }
+  }else if(rx_index<rx_count){
+   unsigned n=rx_sizes[rx_index];if(n>capacity){event("rx_exceeds_capacity",pointer,n);stop_reason="rx_exceeds_capacity";return -1;}
+   if(rx_status[rx_index]==2){rx_index++;event("modeled_rx_timeout",pointer,capacity);set_reg(RL78_Reg_BC,2);}
+   else{mem_put_blk(pointer,rx_frames[rx_index++],n);hex_event("injected_ir_receive",pointer,n);set_reg(RL78_Reg_BC,1);}
+  }else{event("modeled_rx_timeout",pointer,capacity);set_reg(RL78_Reg_BC,2);}
+  return_from_hook();return 1;
+ }
+ if(pc==0x675d){unsigned pointer=0xf0000|get_reg(RL78_Reg_AX),n=stack_word(4);if(n>1024){stop_reason="tx_length_invalid";return -1;}unsigned char bytes[1024];mem_get_blk(pointer,bytes,n);hex_event("captured_ir_transmit",pointer,n);if(emu_engine_transmit(bytes,n)){event("physical_ir_send_failed_await_native_timeout",pc,n);return_from_hook();return 1;}tx_count++;return_from_hook();return 1;}
+ if(board_ui && pc==0x6540){
+  unsigned op=get_reg(RL78_Reg_AX),reg=stack_word(4)&255,pointer=0xf0000|stack_word(6),n=stack_word(8);
+  if(n>256 || op>1){stop_reason="pressure_bus_invalid";return -1;}
+  /* Native write branch always sends one data byte; its length argument is 0. */
+  if(op)n=1;
+  for(unsigned i=0;i<n;i++){
+   if(op)fm_pressure_write(&pressure,reg+i,mem_get_qi(pointer+i),board_us);
+   else mem_put_qi(pointer+i,fm_pressure_read(&pressure,reg+i,board_us));
+  }
+  if(reg==0xd0 || reg==0xaa || reg==0xf6 || (reg==0xf4 && op))printf("{\"event\":\"pressure_bus\",\"register\":%u,\"write\":%u,\"length\":%u,\"pressure_pa\":%u,\"virtual_ms\":%llu}\n",reg,op,n,pressure.pascals,virtual_ms);
+  if(reg==0xf6)printf("{\"event\":\"pressure_raw\",\"command\":%u,\"first\":%u,\"second\":%u,\"third\":%u}\n",pressure.command,mem_get_qi(pointer),n>1?mem_get_qi(pointer+1):0,n>2?mem_get_qi(pointer+2):0);
+  set_reg(RL78_Reg_BC,0);return_from_hook();return 1;
+ }
+ if((pc==0xe17 && !board_ui) || pc==0x6cb2){event("modeled_timer_wait",pc,get_reg(RL78_Reg_AX));return_from_hook();return 1;}
+ if(pc==0xce0){event("modeled_watchdog",pc,0);return_from_hook();return 1;}
+ if(eeprom_enabled && pc==0x570f){
+  unsigned operation=get_reg(RL78_Reg_AX),address_pointer=0xf0000|stack_word(4),data_pointer=0xf0000|stack_word(6),n=stack_word(8);
+  unsigned offset=((unsigned)mem_get_qi(address_pointer)<<8)|mem_get_qi(address_pointer+1);
+  if(operation>2 || offset+n>sizeof virtual_eeprom){event("virtual_eeprom_invalid",offset,n);stop_reason="virtual_eeprom_invalid";return -1;}
+  if(operation){for(unsigned i=0;i<n;i++)virtual_eeprom[offset+i]=mem_get_qi(data_pointer+i);eeprom_writes++;if(!activity_building)event("virtual_eeprom_write",offset,n);}
+  else{mem_put_blk(data_pointer,virtual_eeprom+offset,n);eeprom_reads++;if(!activity_building)event("virtual_eeprom_read",offset,n);}
+  set_reg(RL78_Reg_BC,0);return_from_hook();return 1;
+ }
+ if(pc==0x3f57 && !eeprom_enabled){unsigned id=get_reg(RL78_Reg_AX),pointer=0xf0000|stack_word(4);event("modeled_storage_read",id,pointer);if(id!=0x98){stop_reason="unmodeled_storage_read";return -1;}mem_put_qi(pointer,storage_98);set_reg(RL78_Reg_BC,1);return_from_hook();return 1;}
+ if((pc==0xd20e || (pc==0xd143 && board_ui)) && live_debugger){if(!debugger_active){event(pc==0xd20e?"live_sensor_entry":"factory_entry",pc,get_reg(RL78_Reg_AX));debugger_active=1;debugger_budget=0;return 1;}return 0;}
+ if(pc==0xd20e || pc==0xd143 || (pc==0x3d11 && !eeprom_enabled)){event(pc==0xd20e?"live_sensor_entry":pc==0xd143?"factory_entry":"storage_write_entry",pc,get_reg(RL78_Reg_AX));stop_reason=pc==0xd20e?"live_sensor_entry":pc==0xd143?"factory_entry":"storage_write_entry";return -1;}
+ return 0;
+}
+static void usage(const char *app){fprintf(stderr,"usage: %s --firmware PATH [--scenario boot|boot-timer|normal|buzzer|connection|session|debug-dispatch|seeded-debug-session] [--rx HEX | --rx-timeout ...] [--interactive] [--finish-session] [--debugger] [--board-ui] [--watch-prerequisites] [--storage-98 N] [--eeprom-in PATH] [--eeprom-out PATH] [--subcommand N] [--max-steps N] [--trace PATH] [--instructions] [--write ADDR:VALUE]\n",app);exit(2);}
+int emu_engine_main(int argc,char **argv){
+ activity_disabled=activity_valid=activity_building=0;fm_pressure_init(&pressure,101325);system_steps_resume=system_steps_initialized=system_steps_day=0;steps=0;rx_index=rx_count=tx_count=0;normal_phase=normal_resume_phase=normal_sleep_requested=0;virtual_ms=tick_target=ir_last_tick_irq=0;board_ir_wait_active=0;lcd_wake_latched=0;board_us=interval_due_us=rtc_due_us=tau6_due_us=0;interval_running=interval_ready=interval_count=tau6_running=0;
+ debugger_active=debugger_budget=started=timer_events=timer_wait_completions=0;normal_phase=0;held_buttons=0;sensor_refresh_paused=0;
+ motion_enabled=motion_mode=pose_preview=0;sensor_samples=0;sensor_next_tick=32;clock_enabled=0;clock_last_second=999;
+ eeprom_reads=eeprom_writes=lcd_count=0;trace_file=NULL;stop_reason="step_limit";scenario="boot";board_ui=live_debugger=tick_mode=interactive=finish_session=0;
+ memset(memory,0,MEM_SIZE);memset(hits,0,sizeof hits);memset(accel_regs,0,sizeof accel_regs);requested_activity=requested_page=255;have_imported_steps=0;
+
+ /* Keep libctru console output unbuffered: screen selection is immediate. */
+ const char *firmware=NULL,*trace_path=NULL,*eeprom_in=NULL;unsigned subcommand=0xf2,writes[64][2],nwrites=0;
+ for(int i=1;i<argc;i++){
+  if(!strcmp(argv[i],"--board-ui")){board_ui=1;continue;}
+  if(!strcmp(argv[i],"--debugger")){live_debugger=1;continue;}
+  if(!strcmp(argv[i],"--finish-session")){finish_session=1;continue;}
+  if(!strcmp(argv[i],"--interactive")){interactive=1;continue;}
+  if(!strcmp(argv[i],"--watch-prerequisites")){watch_prerequisites=1;continue;}
+  if(!strcmp(argv[i],"--rx-timeout")){if(rx_count>=64)usage(argv[0]);rx_status[rx_count++]=2;continue;}
+  if(!strcmp(argv[i],"--instructions")){instruction_trace=1;continue;}
+  if(i+1==argc)usage(argv[0]);
+  const char *key=argv[i++],*value=argv[i];
+  if(!strcmp(key,"--firmware"))firmware=value;
+  else if(!strcmp(key,"--eeprom-in"))eeprom_in=value;
+  else if(!strcmp(key,"--eeprom-out"))eeprom_output_path=value;
+  else if(!strcmp(key,"--temperature-tenths-c")){char *end;long t=strtol(value,&end,10);if(*end || t < -400 || t>850)usage(argv[0]);fm_pressure_environment(&pressure,pressure.pascals,(int)t);}
+  else if(!strcmp(key,"--pressure-pa")){char *end;unsigned long pa=strtoul(value,&end,10);if(*end || pa<30000 || pa>110000)usage(argv[0]);fm_pressure_init(&pressure,pa);}
+  else if(!strcmp(key,"--motion")){motion_enabled=1;if(!strcmp(value,"stationary"))motion_mode=0;else if(!strcmp(value,"walk"))motion_mode=1;else if(!strcmp(value,"run"))motion_mode=2;else usage(argv[0]);}
+  else if(!strcmp(key,"--steps")){char *end;unsigned long count=strtoul(value,&end,10);if(*end || count>99999999)usage(argv[0]);imported_steps=count;have_imported_steps=1;}
+  else if(!strcmp(key,"--clock")){unsigned y,mo,d,h,mi,se;if(sscanf(value,"%u-%u-%uT%u:%u:%u",&y,&mo,&d,&h,&mi,&se)!=6 || y<2000 || y>2099 || mo<1 || mo>12 || d<1 || d>31 || h>23 || mi>59 || se>59)usage(argv[0]);clock_enabled=1;clock_initial[0]=y-2000;clock_initial[1]=mo;clock_initial[2]=d;clock_initial[3]=h;clock_initial[4]=mi;clock_initial[5]=se;}
+  else if(!strcmp(key,"--scenario"))scenario=value;
+  else if(!strcmp(key,"--max-steps"))limit=strtoull(value,0,0);
+  else if(!strcmp(key,"--trace"))trace_path=value;
+  else if(!strcmp(key,"--storage-98")){storage_98=strtoul(value,0,0);if(storage_98>255)usage(argv[0]);}
+  else if(!strcmp(key,"--subcommand"))subcommand=strtoul(value,0,0);
+  else if(!strcmp(key,"--write")){unsigned a,v;if(nwrites>=64 || sscanf(value,"%x:%x",&a,&v)!=2 || a<0xf0000 || a>=MEM_SIZE || v>255)usage(argv[0]);writes[nwrites][0]=a;writes[nwrites++][1]=v;}
+  else if(!strcmp(key,"--rx")){size_t len=strlen(value);if(rx_count>=64 || len%2 || len>2048)usage(argv[0]);for(size_t j=0;j<len/2;j++){unsigned b;if(!isxdigit((unsigned char)value[2*j]) || !isxdigit((unsigned char)value[2*j+1]) || sscanf(value+2*j,"%2x",&b)!=1)usage(argv[0]);rx_frames[rx_count][j]=b;}rx_sizes[rx_count]=len/2;rx_status[rx_count++]=1;}
+  else usage(argv[0]);
+ }
+ if(!firmware || !limit || (limit>100000000 && !board_ui))usage(argv[0]);
+ if(trace_path){trace_file=fopen(trace_path,"w");if(!trace_file){perror(trace_path);return 2;}}
+ init_cpu();timer_enabled=0;
+ eeprom_enabled=eeprom_in || eeprom_output_path;memset(virtual_eeprom,0xff,sizeof virtual_eeprom);
+ if(eeprom_in){FILE *ef=fopen(eeprom_in,"rb");if(!ef){perror(eeprom_in);return 2;}size_t count=fread(virtual_eeprom,1,sizeof virtual_eeprom,ef);int tail=fgetc(ef);fclose(ef);if(count!=sizeof virtual_eeprom || tail!=EOF){fprintf(stderr,"Virtual EEPROM must be exactly 65536 bytes\n");return 2;}}
+ FILE *f=fopen(firmware,"rb");if(!f){perror(firmware);return 2;}size_t n=fread(memory,1,0x10000,f);int extra=fgetc(f);fclose(f);if(n!=65536 || extra!=EOF){fprintf(stderr,"Expected 65536 firmware bytes\n");return 2;}
+ if(!strcmp(scenario,"boot") || !strcmp(scenario,"boot-timer"))pc=memory[0]|memory[1]<<8;
+ else{
+  memcpy(memory+0xff100,memory+0xed46,0xefb2-0xed46); /* same initialized-data copy as reset startup */
+  set_reg(RL78_Reg_SP,0xeffc);mem_put_psi(0xfeffc,0x1000);set_reg(RL78_Reg_HL,0xf020);
+  memory[0xff212]=0x11;memory[0xff213]=0x22;
+  if(!strcmp(scenario,"normal")){
+   if(!live_debugger || !board_ui){fprintf(stderr,"normal requires --debugger --board-ui\n");return 2;}
+   pc=0x1ae4;mem_put_psi(0xfeffc,NORMAL_RETURN_PC);set_reg(RL78_Reg_AX,0xf5e8);debugger_active=1;
+   memory[0xff484]=43;memory[0xff809]=11; /* Native startup 1B4C/1B50 timer phases; focused boot fixture. */
+   memory[0xff479]=18;memory[0xff20d]=255;memory[0xff492]=255;memory[0xff5dd]=1;
+  }
+  else if(!strcmp(scenario,"record")){pc=0x3f57;set_reg(RL78_Reg_AX,subcommand);mem_put_hi(0xff000,0xf822);}
+  else if(!strcmp(scenario,"connection"))pc=0xc966;
+  else if(!strcmp(scenario,"session")){
+   pc=0x67ff;
+   if(finish_session){pc=0x67cd;memory[0xff5c8]=1;memory[0xff5dd]=1;memory[0xff479]=0x13;}
+  }
+  else if(!strcmp(scenario,"seeded-debug-session")){
+   /* Deliberate unreachable-so-far precondition fixture, NOT a network-derived state. */
+   pc=0xc873;set_reg(RL78_Reg_SP,0xeff8);mem_put_psi(0xfeff8,0x6802);
+   memory[0xff210]=1;memory[0xffc4a]=0x33;memory[0xffc4b]=2;
+   memory[0xffc4d]=3;memory[0xffc52]=0xff;mem_put_hi(0xffc5c,600);
+  }
+  else if(!strcmp(scenario,"buzzer")){pc=0x9ef;set_reg(RL78_Reg_AX,subcommand);mem_put_hi(0xffed8,0);mem_put_hi(0xfeffc+4,128);live_debugger=1;}
+  else if(!strcmp(scenario,"debug-dispatch")){pc=0xd0f9;memory[0xffb08]=subcommand;}
+  else usage(argv[0]);
+ }
+ if(board_ui){
+  /* Focused post-startup board context: no debug role/status flags seeded. */
+  mem_put_hi(0xffcde,0xf5e8);memory[0xf00a8]=memory[0xc2]&7; /* Reset HOCO divider; ROM8FA later writes2. */
+  memory[0xfffa4]=0;memory[0xfffa1]=0x80;memory[0xf00f3]=0;memory[0xfff9d]=9; /* Native B18: 0.5s RTC sync edge. */
+  mem_put_hi(0xf01b6,2);mem_put_hi(0xfff6c,1999); /* Native96D boot combination. */
+  accel_regs[0x0f]=0x33;accel_regs[0x27]=8;
+ }
+ if(live_debugger){memory[0xfff02]=255;memory[0xfff0e]=255;}
+ for(unsigned i=0;i<nwrites;i++)memory[writes[i][0]]=writes[i][1];
+ printf("{\"event\":\"start\",\"scenario\":\"%s\",\"pc\":%u,\"physical_ir\":true,\"timer_model\":%s}\n",scenario,pc,!strcmp(scenario,"boot-timer")?"true":"false");
+ started=1;
+ int result=setjmp(decode_jmp_buf);
+ if(result)stop_reason="cpu_trap";
+ else for(steps=0;steps<limit;steps++){
+  if(!(steps&255) && emu_engine_cancelled()){stop_reason="emulation_toggled_off";break;}
+  executing_pc=pc;if(pc<65536)hits[pc]++;
+  if(debugger_active && !debugger_budget && debugger_command()<0)break;
+  if(debugger_active && debugger_budget)debugger_budget--;
+  if(tau6_running && pc==0x3f6)tau6_running=0;
+  if(board_ui && !strcmp(scenario,"normal") && tau6_due_us && board_us>=tau6_due_us && !tau6_running && !(memory[0xfffe6]&0x40) && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
+   uint64_t period=board_tau_period(6);if(!period){stop_reason="unsupported_timer_clock";break;}
+   tau6_due_us+=period;tau6_running=1;memory[0xfffe2]&=~0x40;
+   event("native_tau06_interrupt",0x46,0);board_interrupt(0x46);
+  }
+  if(interval_running && pc==0x382)interval_running=0;
+  if(board_ui && !strcmp(scenario,"normal") && interval_ready && !interval_running && interval_due_us && board_us>=interval_due_us && (mem_get_hi(0xfff90)&0x8000) && !(memory[0xfffe7]&4) && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
+   uint64_t period=fm_interval_us(mem_get_hi(0xfff90),memory[0xf00f3]);
+   if(period){interval_due_us+=period;interval_running=1;interval_count++;memory[0xfffe3]&=~4;
+    event("native_interval_interrupt",0x38,interval_count);board_interrupt(0x38);}
+  }
+  if(board_ui && board_ir_wait_active && pc==0xe20 && virtual_ms && virtual_ms%5==0 && ir_last_tick_irq!=virtual_ms && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
+   /* TDR01=39999, assumed 8 MHz: nominal 5 ms. Execute the actual ISR,
+    * never fabricate the connection-deadline completion flag. */
+   ir_last_tick_irq=virtual_ms;unsigned psw=get_reg(RL78_Reg_PSW),sp=get_reg(RL78_Reg_SP);event("native_ir_deadline_interrupt",0x48,mem_get_hi(0x48));
+   set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),pc);mem_put_qi(0xf0000|((sp-1)&65535),psw);set_reg(RL78_Reg_PSW,psw&~RL78_PSW_IE);pc=mem_get_hi(0x48);
+  }
+  if(board_ui && ((pc==0xe20 && mem_get_hi(0xff5da)>0) || (!strcmp(scenario,"normal") && ((pc==0x67ee && !memory[0xff5dd]) || (pc==0x6a6d && !(memory[0xfffe3]&2))))) && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
+   if(debugger_active && tick_mode && virtual_ms>=tick_target){debugger_budget=0;continue;}
+   /* Tick-driven native ISR. Host time and modeled SPI transfers are not cycle-accurate. */
+   unsigned psw=get_reg(RL78_Reg_PSW),sp=get_reg(RL78_Reg_SP);
+   uint64_t elapsed=board_tau_period(6);
+   if(!elapsed){stop_reason="unsupported_timer_clock";break;}
+   if(!strcmp(scenario,"normal")){
+    uint64_t target=board_next_event();
+    if(target>board_us)board_advance(target-board_us);
+    continue;
+   }
+   board_advance(elapsed);timer_events++;
+   set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),pc);mem_put_qi(0xf0000|((sp-1)&65535),psw);
+   set_reg(RL78_Reg_PSW,psw&~RL78_PSW_IE);pc=mem_get_hi(0x46);
+  }
+  /* Opt-in event model: execute the real timer ISR at its ROM vector.
+   * No guessed real-time rate, no RAM completion flag fabricated. */
+  if(!strcmp(scenario,"boot-timer") && pc==0xe20 && mem_get_hi(0xff5da) && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
+   if(timer_events>=32){stop_reason="timer_event_budget";break;}
+   unsigned psw=get_reg(RL78_Reg_PSW),sp=get_reg(RL78_Reg_SP);
+   event("synthetic_timer_interrupt",0x46,mem_get_hi(0x46));timer_events++;
+   set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),pc);mem_put_qi(0xf0000|((sp-1)&65535),psw);
+   set_reg(RL78_Reg_PSW,psw&~RL78_PSW_IE);pc=mem_get_hi(0x46);
+  }
+  if(!strcmp(scenario,"boot-timer") && pc==0xe25){timer_wait_completions++;event("timer_wait_completed_by_firmware",pc,timer_wait_completions);}
+  if(strcmp(scenario,"boot") && strcmp(scenario,"boot-timer") && strcmp(scenario,"normal") && strcmp(scenario,"record") && pc==0x1000){stop_reason="returned";break;}
+  if(trace_file && instruction_trace)fprintf(trace_file,"{\"event\":\"step\",\"step\":%llu,\"pc\":%u,\"ax\":%u,\"bc\":%u,\"de\":%u,\"hl\":%u,\"psw\":%u,\"sp\":%u}\n",steps,(unsigned)pc,(unsigned)get_reg(RL78_Reg_AX),(unsigned)get_reg(RL78_Reg_BC),(unsigned)get_reg(RL78_Reg_DE),(unsigned)get_reg(RL78_Reg_HL),(unsigned)get_reg(RL78_Reg_PSW),(unsigned)get_reg(RL78_Reg_SP));
+  int hooked=hardware_hook();if(hooked<0)break;if(hooked)continue;
+  result=decode_opcode();if(!RL78_STEPPED(result)){stop_reason="cpu_stop";break;}
+ }
+ printf("{\"event\":\"summary\",\"stop\":\"%s\",\"steps\":%llu,\"pc\":%u,\"result\":%d,\"rx_consumed\":%u,\"tx_count\":%u,\"eeprom_reads\":%u,\"eeprom_writes\":%u,\"timer_interrupts\":%u,\"timer_wait_completions\":%u,\"connected\":%u,\"connection_id\":%u,\"role\":%u,\"app_state\":%u,\"session_status\":%u,\"payload_first\":%u,\"bc\":%u,\"hot\":[",stop_reason,steps,pc,result,rx_index,tx_count,eeprom_reads,eeprom_writes,timer_events,timer_wait_completions,memory[0xff210],memory[0xffc4a],memory[0xffc4b],memory[0xff5c9],memory[0xffc49],memory[0xffb08],get_reg(RL78_Reg_BC));
+ for(int i=0;i<10;i++){unsigned best=0;for(unsigned j=0;j<65536;j++)if(hits[j]>hits[best])best=j;printf("%s{\"pc\":%u,\"hits\":%u}",i?",":"",best,hits[best]);hits[best]=0;}
+ puts("]}");
+ if(eeprom_output_path){FILE *ef=fopen(eeprom_output_path,"wb");if(!ef){perror(eeprom_output_path);return 2;}if(fwrite(virtual_eeprom,1,sizeof virtual_eeprom,ef)!=sizeof virtual_eeprom){fclose(ef);return 2;}fclose(ef);}
+ if(trace_file)fclose(trace_file);
+ return 0;
+}

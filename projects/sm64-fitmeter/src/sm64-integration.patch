@@ -1,0 +1,306 @@
+diff --git a/actors/mario/geo.inc.c b/actors/mario/geo.inc.c
+index 2eead70..b85117d 100644
+--- a/actors/mario/geo.inc.c
++++ b/actors/mario/geo.inc.c
+@@ -123,6 +123,7 @@ const GeoLayout mario_geo_body[] = {
+    GEO_OPEN_NODE(),
+       GEO_ANIMATED_PART(LAYER_OPAQUE, 0, 0, 0, mario_butt), // starts sharing solid color with mario_torso (blue)
+       GEO_OPEN_NODE(),
++         GEO_ASM(0, geo_fitmeter),
+          GEO_ASM(0, geo_move_mario_part_from_parent),
+          GEO_ASM(0, geo_mario_tilt_torso),
+          GEO_ROTATION_NODE(0x00, 0, 0, 0),
+@@ -311,6 +312,7 @@ const GeoLayout mario_vanish_geo_body[] = {
+    GEO_OPEN_NODE(),
+       GEO_ANIMATED_PART(LAYER_TRANSPARENT, 0, 0, 0, mario_butt),
+       GEO_OPEN_NODE(),
++         GEO_ASM(0, geo_fitmeter),
+          GEO_ASM(0, geo_move_mario_part_from_parent),
+          GEO_ASM(0, geo_mario_tilt_torso),
+          GEO_ROTATION_NODE(0x00, 0, 0, 0),
+@@ -462,6 +464,7 @@ const GeoLayout mario_metal_geo_body[] = {
+    GEO_OPEN_NODE(),
+       GEO_ANIMATED_PART(LAYER_OPAQUE, 0, 0, 0, mario_metal_butt), // starts sharing metal texture with the dls below
+       GEO_OPEN_NODE(),
++         GEO_ASM(0, geo_fitmeter),
+          GEO_ASM(0, geo_move_mario_part_from_parent),
+          GEO_ASM(0, geo_mario_tilt_torso),
+          GEO_ROTATION_NODE(0x00, 0, 0, 0),
+@@ -613,6 +616,7 @@ const GeoLayout mario_metal_vanish_geo_body[] = {
+    GEO_OPEN_NODE(),
+       GEO_ANIMATED_PART(LAYER_TRANSPARENT, 0, 0, 0, mario_metal_butt),
+       GEO_OPEN_NODE(),
++         GEO_ASM(0, geo_fitmeter),
+          GEO_ASM(0, geo_move_mario_part_from_parent),
+          GEO_ASM(0, geo_mario_tilt_torso),
+          GEO_ROTATION_NODE(0x00, 0, 0, 0),
+diff --git a/actors/mario/geo_header.h b/actors/mario/geo_header.h
+index 7601916..43af75e 100644
+--- a/actors/mario/geo_header.h
++++ b/actors/mario/geo_header.h
+@@ -115,3 +115,5 @@ extern const Gfx mario_cap_wings_transparent[];
+ extern const Gfx mario_metal_cap_wings[];
+ extern const Gfx mario_metal_cap_wings_transparent[];
+ extern const Gfx mario_material_revert_render_settings[];
++
++extern Gfx *geo_fitmeter(s32, struct GraphNode *, Mat4 *);
+diff --git a/data/dynos_mgr_builtin.cpp b/data/dynos_mgr_builtin.cpp
+index c2f8823..020281a 100644
+--- a/data/dynos_mgr_builtin.cpp
++++ b/data/dynos_mgr_builtin.cpp
+@@ -1,3 +1,4 @@
++#include "pc/fitmeter.h"
+ #include "dynos.cpp.h"
+ extern "C" {
+ #include "behavior_table.h"
+@@ -1410,6 +1411,7 @@ static const DynosBuiltinFunction sDynosBuiltinFuncs[] = {
+     define_builtin_function(geo_switch_mario_stand_run, FUNCTION_GEO),
+     define_builtin_function(geo_switch_mario_eyes, FUNCTION_GEO),
+     define_builtin_function(geo_mario_tilt_torso, FUNCTION_GEO),
++    define_builtin_function(geo_fitmeter, FUNCTION_GEO),
+     define_builtin_function(geo_mario_head_rotation, FUNCTION_GEO),
+     define_builtin_function(geo_switch_mario_hand, FUNCTION_GEO),
+     define_builtin_function(geo_mario_hand_foot_scaler, FUNCTION_GEO),
+diff --git a/src/game/camera.c b/src/game/camera.c
+index 5406e94..bf3584c 100644
+--- a/src/game/camera.c
++++ b/src/game/camera.c
+@@ -1,3 +1,4 @@
++#include "pc/fitmeter.h"
+ #include <ultra64.h>
+ 
+ #define INCLUDED_FROM_CAMERA_C
+@@ -3186,6 +3187,7 @@ void update_camera(struct Camera *c) {
+     if (!c) { return; }
+     UNUSED u8 unused[24];
+ 
++    fm_camera_input(c);
+     gCamera = c;
+     update_camera_hud_status(c);
+ 
+@@ -3414,6 +3416,7 @@ void update_camera(struct Camera *c) {
+     }
+ 
+     update_lakitu(c);
++    fm_camera_apply(c);
+ 
+     gLakituState.lastFrameAction = sMarioCamState->action;
+ 
+@@ -3781,6 +3784,7 @@ void update_graph_node_camera(struct GraphNodeCamera *gc) {
+     UNUSED struct Camera *c = gc->config.camera;
+ 
+     gc->rollScreen = gLakituState.roll;
++    fm_camera_graph(gc);
+     vec3f_copy(gc->pos, gLakituState.pos);
+     vec3f_copy(gc->focus, gLakituState.focus);
+     zoom_out_if_paused_and_outside(gc);
+@@ -12118,6 +12122,7 @@ Gfx *geo_camera_fov(s32 callContext, struct GraphNode *g, UNUSED void *context)
+ 
+     perspective->fov = get_first_person_enabled() ? gFirstPersonCamera.fov : replace_value_if_not_zero(gFOVState.fov, gOverrideFOV);
+     shake_camera_fov(perspective);
++    perspective->fov=fm_camera_fov(perspective->fov);
+     return NULL;
+ }
+ 
+diff --git a/src/game/game_init.c b/src/game/game_init.c
+index 8db064c..874e005 100644
+--- a/src/game/game_init.c
++++ b/src/game/game_init.c
+@@ -1,3 +1,4 @@
++#include "pc/fitmeter.h"
+ #include <ultra64.h>
+ 
+ #include "sm64.h"
+@@ -466,6 +467,7 @@ void read_controller_inputs(void) {
+         osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
+     }
+     run_demo_inputs();
++    fm_filter_pad(gControllers[0].controllerData);
+ 
+     for (s32 i = 0; i < 1; i++) {
+         struct Controller *controller = &gControllers[i];
+diff --git a/src/game/hud.c b/src/game/hud.c
+index 1e16413..d229612 100644
+--- a/src/game/hud.c
++++ b/src/game/hud.c
+@@ -1,3 +1,4 @@
++#include "pc/fitmeter.h"
+ #include <stdbool.h>
+ #include <PR/ultratypes.h>
+ 
+@@ -668,4 +669,5 @@ void render_hud(void) {
+             render_hud_timer();
+         }
+     }
++    fm_render_hud();
+ }
+diff --git a/src/game/mario_actions_moving.c b/src/game/mario_actions_moving.c
+index 72c0f69..c799c52 100644
+--- a/src/game/mario_actions_moving.c
++++ b/src/game/mario_actions_moving.c
+@@ -1,4 +1,5 @@
+ #include <PR/ultratypes.h>
++#include "pc/fitmeter.h"
+ 
+ #include "sm64.h"
+ #include "mario.h"
+@@ -84,6 +85,7 @@ Also chooses specific sounds if Mario is wearing Metal Cap or is in quicksand
+ void play_step_sound(struct MarioState *m, s16 frame1, s16 frame2) {
+     if (!m) { return; }
+     if (is_anim_past_frame(m, frame1) || is_anim_past_frame(m, frame2)) {
++        fm_footstep(m);
+         if (m->flags & MARIO_METAL_CAP) {
+             if (m->marioObj->header.gfx.animInfo.animID == get_character_anim(m, CHAR_ANIM_TIPTOE)) {
+                 play_sound_and_spawn_particles(m, SOUND_ACTION_METAL_STEP_TIPTOE, 0);
+diff --git a/src/game/mario_misc.c b/src/game/mario_misc.c
+index 18d4275..b502168 100644
+--- a/src/game/mario_misc.c
++++ b/src/game/mario_misc.c
+@@ -1,3 +1,4 @@
++#include "pc/fitmeter.h"
+ #include <PR/ultratypes.h>
+ 
+ #include "sm64.h"
+@@ -566,6 +567,7 @@ Gfx* geo_switch_mario_hand(s32 callContext, struct GraphNode* node, UNUSED Mat4*
+             }
+         }
+     }
++    if(callContext==GEO_CONTEXT_RENDER && switchCase->parameter==0 && fm_presentation_active())switchCase->selectedCase=MARIO_HAND_OPEN;
+     return NULL;
+ }
+ 
+diff --git a/src/game/rendering_graph_node.c b/src/game/rendering_graph_node.c
+index 82d0da8..3b39c19 100644
+--- a/src/game/rendering_graph_node.c
++++ b/src/game/rendering_graph_node.c
+@@ -1,3 +1,4 @@
++#include "pc/fitmeter.h"
+ #include <PR/ultratypes.h>
+ 
+ #include "area.h"
+@@ -1181,6 +1182,7 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
+     vec3s_to_vec3f(translation, node->translation);
+     vec3f_copy(scale, gVec3fOne);
+     anim_process(translation, rotation, scale, &gCurAnimType, gCurrAnimFrame, &gCurrAnimAttribute);
++    if(gCurMarioBodyState && !gCurGraphNodeHeldObject)fm_pose_joint(gCurMarioBodyState->currAnimPart,rotation);
+     mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
+     mtxf_scale_vec3f(matrix, matrix, scale);
+     mtxf_mul(gMatStack[gMatStackIndex + 1], matrix, gMatStack[gMatStackIndex]);
+@@ -1195,7 +1197,8 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
+         vec3s_copy(rotation, gVec3sZero);
+         vec3f_copy(scale, gVec3fOne);
+         anim_process(translation, rotation, scale, &animType, gPrevAnimFrame, &animAttribute);
+-        mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
++        if(gCurMarioBodyState && !gCurGraphNodeHeldObject)fm_pose_joint(gCurMarioBodyState->currAnimPart,rotation);
++    mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
+         mtxf_scale_vec3f(matrix, matrix, scale);
+         mtxf_mul(gMatStackPrev[gMatStackIndex + 1], matrix, gMatStackPrev[gMatStackIndex]);
+     );
+@@ -1837,6 +1840,7 @@ static void geo_process_bone(struct GraphNodeBone *node) {
+     vec3s_to_vec3f(translation, node->translation);
+     vec3f_copy(scale, node->scale);
+     anim_process(translation, rotation, scale, &gCurAnimType, gCurrAnimFrame, &gCurrAnimAttribute);
++
+     mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
+     mtxf_scale_vec3f(matrix, matrix, scale);
+     mtxf_mul(gMatStack[gMatStackIndex + 1], matrix, gMatStack[gMatStackIndex]);
+@@ -1853,7 +1857,8 @@ static void geo_process_bone(struct GraphNodeBone *node) {
+             vec3f_copy(scale, node->scale);
+         }
+         anim_process(translation, rotation, scale, &animType, gPrevAnimFrame, &animAttribute);
+-        mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
++
++    mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
+         mtxf_scale_vec3f(matrix, matrix, scale);
+         mtxf_mul(gMatStackPrev[gMatStackIndex + 1], matrix, gMatStackPrev[gMatStackIndex]);
+     );
+diff --git a/src/pc/audio/audio_sdl.c b/src/pc/audio/audio_sdl.c
+index 914a258..7336f35 100644
+--- a/src/pc/audio/audio_sdl.c
++++ b/src/pc/audio/audio_sdl.c
+@@ -1,3 +1,5 @@
++#include "pc/fitmeter.h"
++#include <stdlib.h>
+ #include <stdio.h>
+ 
+ #include <SDL2/SDL.h>
+@@ -39,7 +41,9 @@ static int audio_sdl_get_desired_buffered(void) {
+ static void audio_sdl_play(const uint8_t *buf, size_t len) {
+     if (audio_sdl_buffered() < 6000) {
+         // Don't fill the audio buffer too much in case this happens
+-        SDL_QueueAudio(dev, buf, len);
++        int16_t *mixed=malloc(len);
++        if(mixed){fm_mix_audio(mixed,(const int16_t*)buf,len/4);SDL_QueueAudio(dev,mixed,len);free(mixed);}
++        else SDL_QueueAudio(dev,buf,len);
+     }
+ }
+ 
+diff --git a/src/pc/controller/controller_sdl.c b/src/pc/controller/controller_sdl.c
+index 29f48ea..feb2509 100644
+--- a/src/pc/controller/controller_sdl.c
++++ b/src/pc/controller/controller_sdl.c
+@@ -1,3 +1,4 @@
++#include "pc/fitmeter.h"
+ #include <stdio.h>
+ #include <stdint.h>
+ #include <stdbool.h>
+@@ -208,7 +209,7 @@ extern s16 gMenuMode;
+ static void controller_sdl_read(OSContPad *pad) {
+     if (!init_ok) { return; }
+ 
+-    if ((gNewCamera.isMouse || get_first_person_enabled() || gDjuiHudLockMouse) && !is_game_paused() && !gDjuiPanelPauseCreated && !gDjuiInMainMenu && !gDjuiChatBoxFocus && !gDjuiConsoleFocus && gWindowApi->has_focus()) {
++    if (!fm_meter_active() && (gNewCamera.isMouse || get_first_person_enabled() || gDjuiHudLockMouse) && !is_game_paused() && !gDjuiPanelPauseCreated && !gDjuiInMainMenu && !gDjuiChatBoxFocus && !gDjuiConsoleFocus && gWindowApi->has_focus()) {
+         controller_mouse_enter_relative();
+     } else {
+         controller_mouse_leave_relative();
+diff --git a/src/pc/gfx/gfx_pc.c b/src/pc/gfx/gfx_pc.c
+index 6563430..676695e 100644
+--- a/src/pc/gfx/gfx_pc.c
++++ b/src/pc/gfx/gfx_pc.c
+@@ -336,7 +336,8 @@ static bool gfx_texture_cache_lookup(int tile, struct TextureHashmapNode **n, co
+         if (CMPADDR((*node)->texture_addr, orig_addr) && (*node)->fmt == fmt && (*node)->siz == siz) {
+             gfx_rapi->select_texture(tile, (*node)->texture_id);
+             *n = *node;
+-            return true;
++            extern int fm_is_lcd_texture(const uint8_t *);
++            return !fm_is_lcd_texture(orig_addr);
+         }
+         node = &(*node)->next;
+     }
+diff --git a/src/pc/gfx/gfx_sdl.c b/src/pc/gfx/gfx_sdl.c
+index be965e8..02beec1 100644
+--- a/src/pc/gfx/gfx_sdl.c
++++ b/src/pc/gfx/gfx_sdl.c
+@@ -1,3 +1,4 @@
++#include "pc/fitmeter.h"
+ #ifdef __MINGW32__
+ #define FOR_WINDOWS 1
+ #else
+@@ -258,6 +259,9 @@ static void gfx_sdl_handle_events(void) {
+             case SDL_KEYUP:
+                 gfx_sdl_onkeyup(event.key.keysym.scancode);
+                 break;
++            case SDL_MOUSEBUTTONDOWN:
++                if(event.button.button==SDL_BUTTON_LEFT){int w,h;SDL_GetWindowSize(wnd,&w,&h);fm_mouse_press(event.button.x,event.button.y,w,h);}
++                break;
+             case SDL_MOUSEWHEEL:
+                 gfx_sdl_onscroll(event.wheel.preciseX, event.wheel.preciseY);
+                 break;
+diff --git a/src/pc/pc_main.c b/src/pc/pc_main.c
+index 0d4f9f7..62ba973 100644
+--- a/src/pc/pc_main.c
++++ b/src/pc/pc_main.c
+@@ -1,4 +1,5 @@
+ #include <stdlib.h>
++#include "fitmeter.h"
+ #include <stdio.h>
+ #include <string.h>
+ #include <math.h>
+@@ -386,6 +387,7 @@ void produce_one_frame(void) {
+ 
+     CTX_EXTENT(CTX_GAME_LOOP, game_loop_one_iteration);
+ 
++    fm_game_tick();
+     CTX_EXTENT(CTX_SMLUA, smlua_update);
+ 
+     // If we aren't threaded

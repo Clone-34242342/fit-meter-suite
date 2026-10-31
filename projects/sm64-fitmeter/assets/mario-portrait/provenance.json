@@ -1,0 +1,15 @@
+{
+  "source": "Personal US SM64 ROM head mesh and textures",
+  "expression_reference": "Captured Little Mac 83_00..83_07 portrait banks",
+  "banks": {
+    "0": "open / closed mouth",
+    "1": "half blink / closed mouth",
+    "2": "happy closed / closed mouth",
+    "3": "happy closed / O mouth",
+    "4": "open / O mouth",
+    "5": "open happy / wide mouth",
+    "6": "flat closed / closed mouth",
+    "7": "flat closed / O mouth"
+  },
+  "format": "40x40 two bitplanes, 400 bytes per bank"
+}

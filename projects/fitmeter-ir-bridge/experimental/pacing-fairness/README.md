@@ -1,0 +1,1 @@
+Uninstalled candidate adding a mandatory short CPU-worker yield at every emulator slice, to preserve UI/network scheduling when a fast profile falls behind its target. The device disconnected during a 1x check; its cause was not established. The user subsequently reported that it seemed good, so no further update was pushed. Installed app remains 1.46.
