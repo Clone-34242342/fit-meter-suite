@@ -1,0 +1,61 @@
+{
+  "build_id": "e917bd28a55eac27",
+  "mario_tests": {
+    "run": 29,
+    "passed": 28,
+    "skipped": 1
+  },
+  "packaged_self_tests": [
+    "FitMeter-Emulator",
+    "FitMeter-3DS-Music",
+    "SM64-FitMeter"
+  ],
+  "packaged_level_entry_and_portrait_restore": true,
+  "fixture": "generic registration through original command 80; no personal save",
+  "native_protocol_readbacks": {
+    "02_met_codes_newest_first": [
+      0,
+      25,
+      25,
+      25,
+      70,
+      25,
+      8,
+      0
+    ],
+    "04_activity_tags_newest_first": [
+      0,
+      5,
+      25,
+      15,
+      7,
+      5,
+      2,
+      0
+    ],
+    "06_steps": 765,
+    "05_calories_nonzero": true
+  },
+  "altitude_cold_readbacks_metres": [
+    [
+      0,
+      -102,
+      102,
+      0
+    ],
+    [
+      0,
+      0,
+      -102,
+      102,
+      0
+    ]
+  ],
+  "altitude_clock_start_seconds": [
+    0,
+    23
+  ],
+  "new_physical_wii_u_sync_verified": false,
+  "user_save_modified": false,
+  "intensity_values_are_explicit_game_estimates": true
+}

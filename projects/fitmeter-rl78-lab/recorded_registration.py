@@ -1,13 +1,23 @@
 """Extract a local personal profile from CRC-valid GamePad registration packets.
 Only virtual-meter operations consume this manifest. No network or physical IR.
 """
-import argparse,hashlib,json,sys,subprocess
+import argparse,hashlib,json,sys,subprocess,os
 from pathlib import Path
 from replay import ROOT,DEFAULT_FIRMWARE
-DEFAULT_PROFILE=ROOT/'assets/little-mac/registration.json'
+def default_profile():
+    if os.environ.get('FITMETER_REGISTRATION_PROFILE'):return Path(os.environ['FITMETER_REGISTRATION_PROFILE'])
+    try:
+        cfg=Path(os.environ.get('XDG_CONFIG_HOME',Path.home()/'.config'))/'fitmeter-suite/config.json'
+        value=json.loads(cfg.read_text()).get('registration_profile')
+        if value:return Path(value)
+    except (OSError,ValueError):pass
+    return ROOT/'assets/little-mac/registration.json'
+DEFAULT_PROFILE=default_profile()
 LENGTHS={0x80:9,0x81:6,0x83:400,0x84:102,0x85:15}
 def load_profile(path=DEFAULT_PROFILE):
-    obj=json.loads(Path(path).read_text())
+    path=Path(path)
+    if not path.is_file():raise ValueError('Choose your saved Mii registration.json profile. Personal captures are stored locally and are not bundled with the public app.')
+    obj=json.loads(path.read_text())
     if obj.get('format')!='fitmeter-registration-v1':raise ValueError('Unknown registration profile')
     seen=set()
     for w in obj['writes']:
@@ -69,7 +79,7 @@ def render_portraits(profile,path):
 
 def verify_profile(image,profile,events,output):
     from custom_data import verify_portraits
-    portraits=verify_portraits(image,[w for w in profile['writes'] if w['command']==0x83])
+    portraits=verify_portraits(image,[w for w in profile['writes'] if w['command']==0x83],active=True)
     # A localization bank contains several native records; personal/identity
     # writes and finalization do too. Check each final record, not bank==record.
     records={e['record']:e for e in events if e.get('event')=='native_record_write' and e.get('mode')==0 and e.get('hex')}

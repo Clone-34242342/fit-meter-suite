@@ -10,7 +10,7 @@ int emu_engine_printf(const char *fmt,...){va_list a;va_start(a,fmt);int n=vprin
 int emu_engine_puts(const char *s){return puts(s);}
 int emu_engine_yield(uint64_t ms,unsigned pc,uint64_t steps){now=ms;return ms<(getenv("FM_TIMING_ONLY")?65000:12000) && steps<50000000;}
 void emu_engine_ir_mode(int enabled,uint64_t ms){printf("{\"event\":\"ir_clock\",\"enabled\":%d,\"virtual_ms\":%llu}\n",enabled,(unsigned long long)ms);}
-unsigned emu_engine_buttons(void){if(getenv("FM_PRESSURE_TEST")){if(now>=100 && now<1500)return 2;return now>=2000 && now<10000 && now%1000<200?4:0;}return !getenv("FM_TIMING_ONLY") && now>=100 && now<3400?2:0;}
+unsigned emu_engine_buttons(void){if(getenv("FM_RESTORE_ONLY"))return 0;if(getenv("FM_PRESSURE_TEST")){if(now>=100 && now<1500)return 2;return now>=2000 && now<10000 && now%1000<200?4:0;}return !getenv("FM_TIMING_ONLY") && now>=100 && now<3400?2:0;}
 void emu_engine_lcd(int data,const unsigned char *p,unsigned n){if(data)lcd+=n;printf("{\"event\":\"lcd_bus\",\"data\":%s,\"hex\":\"",data?"true":"false");for(unsigned i=0;i<n;i++)printf("%02x",p[i]);puts("\"}");}
 void emu_engine_tone(unsigned p,unsigned d,unsigned hz){if(p)tone++;printf("{\"event\":\"audio_callback\",\"period\":%u,\"duty\":%u,\"clock_hz\":%u}\n",p,d,hz);}
 void emu_engine_activity_applied(uint32_t day,unsigned minutes){(void)day;(void)minutes;}

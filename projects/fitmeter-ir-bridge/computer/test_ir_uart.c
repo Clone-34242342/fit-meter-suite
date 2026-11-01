@@ -49,7 +49,7 @@ int main(void){
  init(&b,&s);b.bad_level=1;assert(fm_uart_receive(&s)==FM_UART_LEVEL);assert(s.fault);
  init(&b,&s);b.rx_n=1;b.overrun=1;assert(fm_uart_receive(&s)==FM_UART_OVERRUN);assert(s.overruns==1);
  init(&b,&s);b.fail_reg=0x28;assert(fm_uart_send(&s,tx,7)==-88);assert(s.fault);
- init(&b,&s);b.rx_n=4;memcpy(b.incoming,"keep",4);assert(!fm_uart_send(&s,tx,7));assert(b.have==4 && !memcmp(b.collected,"keep",4));
+ init(&b,&s);b.rx_n=4;memcpy(b.incoming,"keep",4);assert(!fm_uart_send(&s,tx,7));assert(b.have==4 && !memcmp(b.collected,"keep",4));assert(s.tx_rx_watermark==4);
  init(&b,&s);assert(!fm_uart_close(&s));assert(fm_uart_send(&s,tx,7)==FM_UART_INACTIVE);
  memset(&b,0,sizeof b);FmUartOps io=ops(&b);assert(fm_uart_open(&s,&io)==FM_UART_CONFIG);assert(!b.writes);
  puts("UART core: TEMT/turnaround, stream preservation, long TX, timeout, overrun, bad levels, I/O failure and ownership checks passed");

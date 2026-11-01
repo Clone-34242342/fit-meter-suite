@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HEADER=struct.Struct('!4sBBHII')
-OPS={'game_save_begin':46,'emulator_source':47,'pedometer_status':45,'ir_preflight':44,'emulator_save_read':42,'emulator_save_info':43,'emulator_log_read':40,'emulator_log_info':41,'emulator_speed':39,'emulator_lcd':38,'crash_list':36,'crash_read':37,'emulator_mode':35,'emulator_seed':34,'firmware_begin':29,'firmware_chunk':30,'firmware_commit':31,'emulator_log':32,'emulator_status':33,'operation_begin':24,'operation_chunk':25,'operation_commit':26,'operation_run':27,'operation_cancel':28,'handshake_probe':15,'install_image':21,'image_info':22,'clear_history':23,'recording_delete':20,'recordings':18,'recording_read':19,'status':1,'tx':2,'rx':3,'txrx':4,'baud':5,'clear':6,'stop':7,'start':8,'diagnostics':9,
+OPS={'meter_sync':48,'dump_list':49,'dump_read':50,'game_save_begin':46,'emulator_source':47,'pedometer_status':45,'ir_preflight':44,'emulator_save_read':42,'emulator_save_info':43,'emulator_log_read':40,'emulator_log_info':41,'emulator_speed':39,'emulator_lcd':38,'crash_list':36,'crash_read':37,'emulator_mode':35,'emulator_seed':34,'firmware_begin':29,'firmware_chunk':30,'firmware_commit':31,'emulator_log':32,'emulator_status':33,'operation_begin':24,'operation_chunk':25,'operation_commit':26,'operation_run':27,'operation_cancel':28,'handshake_probe':15,'install_image':21,'image_info':22,'clear_history':23,'recording_delete':20,'recordings':18,'recording_read':19,'status':1,'tx':2,'rx':3,'txrx':4,'baud':5,'clear':6,'stop':7,'start':8,'diagnostics':9,
      'factory_debug':15,'factory_reset':15,'last_plan':17,'music':16,'sensor_debug':15,'sniff':15,'update_begin':11,'update_chunk':12,'update_commit':13,'log':14,'plan':15}
 
 def exact(sock,n):
@@ -47,6 +47,18 @@ def encode_request(req):
             if not 0<=cmd<=127 or not 0<=arg<=65535 or not 1<=size<=8192:raise ValueError('Invalid read step')
             data+=struct.pack('!BBHH',cmd,0,arg,size);total+=size
         if total>24000:raise ValueError('Plan receive budget exceeds 24000 bytes')
+    elif name=='meter_sync':
+        timeout=int(req.get('timeout_ms',60000))
+        if not 1000<=timeout<=90000:raise ValueError('Invalid meter sync timeout')
+        data=struct.pack('!I',timeout)
+    elif name=='dump_list':
+        after=int(req.get('after',0))
+        if not 0<=after<=999999:raise ValueError('Invalid dump cursor')
+        data=struct.pack('!I',after)
+    elif name=='dump_read':
+        ident=int(req.get('dump_id',0));offset=int(req.get('offset',0))
+        if not 1<=ident<=999999 or not 0<=offset<=262144:raise ValueError('Invalid sync dump read')
+        data=struct.pack('!II',ident,offset)
     elif name=='operation_begin':
         size=int(req.get('size',0));crc=int(req.get('crc32',-1))
         if not 8<=size<=65536 or not 0<=crc<=0xffffffff:raise ValueError('Invalid operation size/CRC')
@@ -111,7 +123,7 @@ def encode_request(req):
 def decode_plan(body):
     if len(body)<12:raise ValueError('Truncated local plan result')
     stage,count,trace_size,elapsed,dropped=struct.unpack_from('!BBHII',body);pos=12;reads=[]
-    if stage>14 or count>16:raise ValueError('Invalid local plan result')
+    if stage>16 or count>16:raise ValueError('Invalid local plan result')
     for _ in range(count):
         if pos+8>len(body):raise ValueError('Truncated read record')
         cmd,error,arg,size=struct.unpack_from('!BBHI',body,pos);pos+=8
@@ -124,7 +136,7 @@ def decode_plan(body):
         at,direction,reserved,size=struct.unpack_from('!IBBH',body,pos);pos+=8
         if direction>2 or reserved or pos+size>len(body):raise ValueError('Invalid trace record')
         trace.append({'at_ms':at,'direction':('RX','TX','RAW_RX')[direction],'hex':body[pos:pos+size].hex()});pos+=size
-    return {'ok':stage in (0,4,5,7,8,10,14),'stage':('complete','connect_failed','read_failed','sensor_command_failed','sensor_command_acknowledged','capture_complete','reset_command_failed','reset_command_acknowledged','identity_exchange_complete','identity_seen_exchange_incomplete','operation_acknowledged_and_data_readback','operation_write_failed','operation_readback_failed','factory_command_failed','factory_command_acknowledged')[stage],'reads':reads,'elapsed_ms':elapsed,'trace_dropped_bytes':dropped,'trace':trace}
+    return {'ok':stage in (0,4,5,7,8,10,14,15),'stage':('complete','connect_failed','read_failed','sensor_command_failed','sensor_command_acknowledged','capture_complete','reset_command_failed','reset_command_acknowledged','identity_exchange_complete','identity_seen_exchange_incomplete','operation_acknowledged_and_data_readback','operation_write_failed','operation_readback_failed','factory_command_failed','factory_command_acknowledged','meter_sync_dump_complete','meter_sync_dump_partial')[stage],'reads':reads,'elapsed_ms':elapsed,'trace_dropped_bytes':dropped,'trace':trace}
 
 class Bridge:
     def __init__(self,log):
@@ -161,9 +173,10 @@ class Bridge:
                     if len(body)!=4:raise ValueError('Invalid IR error result')
                     out['error']='IR service returned 0x'+body.hex().upper()
                 elif op in (1,9,33,44,45):out['device']=json.loads(body)
+                elif op==49:out['catalog']=json.loads(body)
                 elif op==18:out['recordings']=json.loads(body)
                 elif op in (14,32,36):out['log']=body.decode('utf-8',errors='replace')
-                elif op in (15,17,27):out['plan']=decode_plan(body)
+                elif op in (15,17,27,48):out['plan']=decode_plan(body)
                 else:out.update(hex=body.hex(),bytes=len(body))
                 self.record({'request':req,'response':out});return out
             except (OSError,ValueError,ConnectionError) as e:
@@ -178,6 +191,7 @@ def handler(bridge):
             body=json.dumps(obj).encode();self.send_response(code)
             self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
         def do_GET(self):
+            if self.path=='/capabilities':return self.respond({'application':'fitmeter-bridge-host','ops':sorted(OPS),'version':'1.74'})
             if self.path!='/status':return self.respond({'error':'Not found'},404)
             self.respond(bridge.rpc({'op':'status'}))
         def do_POST(self):

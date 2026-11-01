@@ -1,0 +1,11 @@
+{
+  "build_id": "445cc61f493fb22e",
+  "packaged_game_started": true,
+  "previous_owner": "3ds",
+  "configured_api": "unreachable loopback port 1",
+  "automatic_3ds_retrieval": false,
+  "local_baseline_backed_up": true,
+  "portrait_refresh_passed": true,
+  "handoff_tests_passed": 11,
+  "user_save_used": false
+}

@@ -45,6 +45,7 @@ int32_t fm_uart_receive(FmUart *s){
 int32_t fm_uart_send(FmUart *s,const uint8_t *bytes,unsigned size){
  if(!s->active || s->fault || !size || size>2048)return s->result?s->result:FM_UART_INACTIVE;
  int32_t r=fm_uart_receive(s);if(r)return r;
+ s->tx_rx_watermark=s->rx_bytes;
  s->tx_start_us=s->io.now_us(s->io.context);s->transmitting=1;
  /* TX resets are unnecessary: TEMT from the prior send proves it drained.
   * RX is disabled for local echo, but its FIFO is preserved throughout. */

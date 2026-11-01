@@ -1,0 +1,17 @@
+{
+  "desktop": "~/.local/share/applications/sm64-fitmeter.desktop",
+  "stable_launcher": "~/Applications/FitMeterSuite/SM64-FitMeter-x86_64.AppImage",
+  "latest_build": "release/SM64-FitMeter-x86_64.AppImage",
+  "build_id": "bbcbdaf4837de8f3",
+  "self_test": {
+    "passed": true,
+    "mode": "mario",
+    "python": "3.12.3",
+    "qt": "5.15.13",
+    "native_libraries_loaded": true,
+    "firmware_bundled": false
+  },
+  "isolated_game_smoke_passed": true,
+  "future_builds_follow_latest": true,
+  "scope": "Historical local launcher validation; build_id refers to the build tested at that time."
+}

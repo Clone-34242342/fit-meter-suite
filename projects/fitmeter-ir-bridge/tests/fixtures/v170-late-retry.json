@@ -1,0 +1,19 @@
+{
+  "source": "v1.70 hardware review, latest session",
+  "command": "03",
+  "argument": 10080,
+  "request_wall_ms": 4002418807147,
+  "first_native_tx_wall_ms": 4002418807859,
+  "reply_preparation_ms": 712,
+  "pre_tx_rx_generation": 85,
+  "uart_tx_duration_us": 45469,
+  "pre_tx_retry_hex": "a512030205f5c4",
+  "observed_final_credit_after_native_fragment": 18,
+  "native_last_frame_bytes": 517,
+  "session_return": 228,
+  "model_assumptions": {
+    "ack_delay_ms": 2,
+    "ack_duration_ms": 1,
+    "physical_optical_arrival_times_measured": false
+  }
+}

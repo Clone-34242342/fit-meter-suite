@@ -24,10 +24,13 @@
 #include "app_version.h"
 #include "system_steps.h"
 #include "ir_rx_batch.h"
+#include "ir_retry.h"
 static FmRxBatch uart_rx_batch;
 #include "recorder.h"
 #include "app_install.h"
+#include "asset_install.h"
 #include "operation_plan.h"
+#include "sync_dump.h"
 /* libctru reapplies this setting after HOME/sleep transitions. */
 bool __ctru_speedup=true;
 static bool cpu_new_model;
@@ -39,6 +42,7 @@ static int operation_ready,operation_executing;
 #define CANONICAL_APP "sdmc:/3ds/fitmeterbridge/fitmeterbridge.3dsx"
 static char running_path[256];
 #define CAPTURE_DIR "sdmc:/3ds/fitmeterbridge/captures"
+#define SYNC_DUMP_DIR "sdmc:/3ds/fitmeterbridge/meter-sync"
 #define HOST_DEFAULT "10.0.0.123"
 #define HOST_PORT 33333
 #define RING_SIZE 16384u
@@ -96,7 +100,11 @@ static unsigned shutdown_seconds(void){
 static int feedback_color; /* 0 yellow idle, 1 green retry, 2 red stop */
 static char plan_checkpoints[8192];
 static size_t plan_checkpoint_size;
-static u8 plan_trace[49152],plan_stream[FM_MAX_FRAME*2];
+static u8 plan_trace[196608],plan_stream[FM_MAX_FRAME*2];
+static FmSyncDump meter_dump;
+static int sync_dump_active,last_dump_complete;
+static unsigned last_dump_id;
+static u32 execute_plan(const u8 *,u32);
 static size_t plan_trace_size,plan_stream_size,plan_consumed;
 static u32 plan_trace_dropped;
 static u64 plan_started,plan_deadline;
@@ -248,6 +256,9 @@ static int pump(void){
   toggle_emulator();
  }
  if(emulation_mode){
+  int import_pressed=(keys&KEY_R)!=0;
+  if(keys&KEY_TOUCH){touchPosition touch;hidTouchRead(&touch);if(touch.py>=208)import_pressed=1;}
+  if(import_pressed){emu_runtime_request_step_import();emulator_status_draw=0;last_draw=0;}
   if(keys&(KEY_DLEFT|KEY_DRIGHT)){emu_runtime_step_speed(keys&KEY_DLEFT?-1:1);emulator_status_draw=0;last_draw=0;}
   u32 held=hidKeysHeld();emu_runtime_input((held&KEY_Y?1:0)|(held&KEY_B?2:0)|(held&KEY_A?4:0));
   emu_runtime_audio();
@@ -262,6 +273,8 @@ static int pump(void){
    printf("FIT METER EMULATOR " FM_APP_VERSION " - %s\nD-pad LEFT/RIGHT: change speed\nNew 3DS fast CPU + L2: %s\n\nX: stop emulation / save EEPROM\nY: left   B: center   A: right\nHold B to wake / connect.\n\nNative timer scheduling: 64 Hz.\nIR sessions always use 1x timing.\nIR: direct UART + TEMT.\nSensors are modeled.\nLogs saved on SD; Wi-Fi connected.\n",emu_runtime_speed_label(),R_SUCCEEDED(cpu_speedup_result)?"ON":"unavailable");
    const FmSystemSteps *walk=fm_system_steps_state();if(walk->valid)printf("3DS steps today: %lu / meter: %lu\n",(unsigned long)walk->total,(unsigned long)walk->meter_total);else printf("3DS step reader unavailable: %ld\n",(long)walk->result);
    if(walk->valid){printf("Wii U activity: estimated (%u min)\n",walk->activity_minutes);printf("Hourly steps (console clock):\n");for(unsigned h=0;h<24;h++){printf("%02u:%-5u ",h,walk->hours[h]);if(h%4==3)printf("\n");}}
+   char import_status[80];emu_runtime_import_message(import_status,sizeof import_status);
+   printf("\x1b[27;1H\x1b[30;47mR / TAP HERE: Import 3DS steps\x1b[0m\n%.39s",import_status);
    memcpy(emulator_bottom_cache,bottom_console.frameBuffer,sizeof emulator_bottom_cache);
    }else memcpy(bottom_console.frameBuffer,emulator_bottom_cache,sizeof emulator_bottom_cache);
    gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
@@ -269,6 +282,9 @@ static int pump(void){
  }
  if(keys&KEY_START){quit=1;return -1;}
  if(keys&KEY_Y)toggle_recording();
+ if((keys&KEY_L) && !plan_active && !recorder_active() && !music_mode && !update_file && !operation_upload_file){
+  u8 plan[8]={0};write32(plan,60000);plan[4]=3;plan[6]=7;execute_plan(plan,8);
+ }
  if((keys&KEY_SELECT) && lcd_initialized){
   screen_result=screens_off?GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTH):GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTH);
   if(R_SUCCEEDED(screen_result))screens_off=!screens_off;
@@ -297,7 +313,8 @@ static int pump(void){
   printf("IR: %s  bitrate value: %u\nResult: %08lX\n",rx_active?"receiving":"stopped",baud,(unsigned long)ir_result);
   printf("RX total: %lu   queued: %lu\nTX total: %lu   dropped: %lu\nLast computer operation: %u\n",(unsigned long)rx_total,(unsigned long)queued,(unsigned long)tx_total,(unsigned long)dropped,last_op);
   if(music_mode)puts("\nRandom music streaming over Wi-Fi.\nIR testing is stopped.\n\nSTART: stop music and exit.");
-  else puts("\nX: Fit Meter emulator.\nY: start/stop passive SD recording.\nNo computer needed for recording.\nPoint at the working GamePad sync.\n\nSTART: save recording and exit.");
+  else puts("\nX: Fit Meter emulator.\nY: start/stop passive SD recording.\nL: read-only sync + dump real meter.\nNo computer needed for recording.\nPoint at the working GamePad sync.\n\nSTART: save recording and exit.");
+  if(last_dump_id)printf("\nMeter sync dump #%u: %s\n",last_dump_id,last_dump_complete?"COMPLETE":"PARTIAL / failed");
   draw_song_screen();
   gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();if(plan_active)plan_screen_drawn=1;
  }
@@ -390,7 +407,20 @@ static void uart_collect(void *unused,const uint8_t *bytes,unsigned n){
 static int emulator_send(const u8 *data,unsigned size){
  if(!emulator_ir_session.active || emulator_ir_session.result)return -1;
  FmUart *uart=fm_uart_3ds_state();int32_t r=fm_uart_send(uart,data,size);
- if(!r){tx_total+=size;rx_generation++;rx_armed_ticks=svcGetSystemTick();}
+ if(!r){
+  tx_total+=size;rx_generation++;rx_armed_ticks=svcGetSystemTick();
+  /* The UART drains RX immediately before TX. Only those collected bytes
+   * may contain an already-satisfied retry. Data arriving after TX remains
+   * in the hardware FIFO until receive() and must still trigger a replay. */
+  unsigned post=uart->rx_bytes-uart->tx_rx_watermark;
+  unsigned before=post<=queued?queued-post:0,satisfied=0;
+  while(before>=7){
+   u8 retry[7];for(unsigned i=0;i<7;i++)retry[i]=queue[(head+i)%QUEUE_SIZE];
+   if(!fm_retry_pre_tx_satisfied(data,size,retry,sizeof retry))break;
+   head=(head+7)%QUEUE_SIZE;queued-=7;before-=7;satisfied++;
+  }
+  if(satisfied)checkpoint("ir-pre-tx-retry-satisfied",(Result)satisfied);
+ }
  uart_flush_rx_batch();
  /* All logging occurs after RX is enabled. */
  checkpoint("uart-send-result",r);
@@ -419,7 +449,7 @@ static u32 read_bytes(u32 timeout,u32 limit,u32 idle){
  }return pop_bytes(reply,limit);
 }
 static void trace_frame(int sending,const u8 *data,size_t size){
- if(size+8>sizeof plan_trace-plan_trace_size){plan_trace_dropped+=(u32)size;return;}
+ if(size+8>(sync_dump_active?sizeof plan_trace:49152u)-plan_trace_size){plan_trace_dropped+=(u32)size;return;}
  u8 *out=plan_trace+plan_trace_size;write32(out,(u32)(osGetTime()-plan_started));out[4]=(u8)sending;out[5]=0;out[6]=(u8)(size>>8);out[7]=(u8)size;memcpy(out+8,data,size);plan_trace_size+=size+8;
 }
 static int plan_direct;
@@ -459,11 +489,12 @@ static int local_receive(void *unused,FmFrame *frame,unsigned timeout){
 static u32 execute_plan(const u8 *p,u32 n){
  /* timeout u32, target u8, read count u8, reserved u16;
   * then command u8, reserved u8, argument u16, byte limit u16. */
- if(n<8 || p[5]>16 || n!=8u+6u*p[5] || (p[4]!=3 && p[4]!=4) || read32(p)<1000 || read32(p)>90000 || p[6]>6 || p[7] || (p[6] && p[5]) || (((p[6]==1 || p[6]==6) && p[4]!=4) || ((p[6]>=3 && p[6]<=5) && p[4]!=3)))return 0;
+ if(n<8 || p[5]>16 || n!=8u+6u*p[5] || (p[4]!=3 && p[4]!=4) || read32(p)<1000 || read32(p)>90000 || p[6]>7 || p[7] || (p[6] && p[5]) || (((p[6]==1 || p[6]==6) && p[4]!=4) || (((p[6]>=3 && p[6]<=5) || p[6]==7) && p[4]!=3)))return 0;
  u32 total=0;for(u32 i=0;i<p[5];i++){const u8 *step=p+8+6*i;u32 cap=((u32)step[4]<<8)|step[5];if(step[0]>0x7f || step[1] || !cap || cap>8192)return 0;total+=cap;}
  if(total>24000 || (p[6]==5 && !operation_executing))return 0;
+ sync_dump_active=p[6]==7;if(sync_dump_active)fm_sync_init(&meter_dump);
  checkpoint("local-plan-start",0);checkpoint(p[6]==2?"policy-passive-variable":"policy-exact-bootstrap-8-7",0);test_phase="ARMING RECEIVER - wait";feedback_color=0;last_draw=0;plan_active=1;plan_screen_drawn=0;last_capture_saved=0;plan_checkpoint_size=0;plan_trace_size=0;plan_trace_dropped=0;plan_stream_size=plan_consumed=0;
- stop_ir();head=queued=0;handshake_complete=0;plan_passive=p[6]==2;plan_identity_probe=p[6]>=3 && p[6]<=5;plan_ack_only=p[6]==0 && p[5]==0;rx_wanted_size=p[6]==2?0:8;
+ stop_ir();head=queued=0;handshake_complete=0;plan_passive=p[6]==2;plan_identity_probe=(p[6]>=3 && p[6]<=5) || p[6]==7;plan_ack_only=p[6]==0 && p[5]==0;rx_wanted_size=p[6]==2?0:8;
  plan_started=osGetTime();plan_started_ticks=svcGetSystemTick();plan_deadline=plan_started+read32(p);
  plan_direct=!plan_passive;
  Result armed=0;if(plan_direct){emulator_session(1);armed=emulator_ir_session.result;checkpoint("plan-backend-direct-uart-temt",armed);}else armed=start_ir();
@@ -483,7 +514,11 @@ static u32 execute_plan(const u8 *p,u32 n){
   handshake_complete=1;checkpoint(plan_identity_probe && !probe.initial_ack_received?"handshake-identity-recovered":"handshake-F3-confirmed",0);
   test_phase="CONNECTED - automatic reads";feedback_color=2;cue_audio_set_active(false);last_draw=0;
   reply[0]=0;
-  if(p[6]==5){
+  if(p[6]==7){
+   plan_identity_probe=0;plan_ack_only=0;
+   test_phase="READING REAL METER - keep aligned";last_draw=0;
+   fm_sync_collect(&local_session,&meter_dump,!probe.initial_ack_received?probe_identity:NULL);
+  }else if(p[6]==5){
    plan_identity_probe=0;plan_ack_only=1;size_t offset=8;int result=0;
    for(unsigned i=0;i<operation_blob[5];i++){
     unsigned cmd=operation_blob[offset],bank=fm_op_u16(operation_blob+offset+1),size=fm_op_u16(operation_blob+offset+3);offset+=5;
@@ -531,13 +566,28 @@ static u32 execute_plan(const u8 *p,u32 n){
   }
   if(!p[6])fm_close(&local_session);
  }
+ if(p[6]==7){
+  reply[0]=meter_dump.complete?15:16;
+  for(unsigned i=0;i<FM_SYNC_RECORDS;i++){
+   FmSyncRecord *r=meter_dump.records+i;u8 *out=reply+length;
+   out[0]=r->command;out[1]=(u8)(r->result!=0);out[2]=r->argument>>8;out[3]=r->argument;write32(out+4,r->size);
+   memcpy(out+8,meter_dump.data+r->offset,r->size);length+=8+r->size;reply[1]++;
+  }
+ }
  if(connected && plan_identity_probe && probe.identity_probe_sent){
   size_t got=probe.identity_bytes;reply[length]=0;reply[length+1]=1;reply[length+2]=reply[length+3]=0;write32(reply+length+4,(u32)got);memcpy(reply+length+8,probe_identity,got);length+=8+(u32)got;reply[1]++;
   if(got)reply[0]=9; /* A CRC-valid identity response is not a finished exchange. */
  }
- reply[2]=(u8)(plan_trace_size>>8);reply[3]=(u8)plan_trace_size;write32(reply+4,(u32)(osGetTime()-plan_started));write32(reply+8,plan_trace_dropped);
- memcpy(reply+length,plan_trace,plan_trace_size);length+=(u32)plan_trace_size;
  if(plan_direct)emulator_session(0);else stop_ir();plan_direct=0;rx_wanted_size=0;
+ if(sync_dump_active){unsigned id=0;int saved=fm_sync_archive(SYNC_DUMP_DIR,plan_started,&meter_dump,plan_trace,(u32)plan_trace_size,plan_trace_dropped,&id);
+  if(!saved){last_dump_id=id;last_dump_complete=meter_dump.complete;}
+  checkpoint("meter-sync-archive",saved);
+ }
+ /* The full trace is on SD. Embed complete records that fit the Wi-Fi reply. */
+ size_t embedded=0;
+ while(embedded+8<=plan_trace_size){size_t record=8+((size_t)plan_trace[embedded+6]<<8)+plan_trace[embedded+7];if(record>plan_trace_size-embedded || record>sizeof reply-length-embedded)break;embedded+=record;}
+ reply[2]=(u8)(embedded>>8);reply[3]=(u8)embedded;write32(reply+4,(u32)(osGetTime()-plan_started));write32(reply+8,plan_trace_dropped+(u32)(plan_trace_size-embedded));
+ memcpy(reply+length,plan_trace,embedded);length+=(u32)embedded;sync_dump_active=0;
  plan_active=0;test_phase="STOPPED - no retries needed";feedback_color=2;cue_audio_set_active(false);last_draw=0;
  if(checkpoint_file && plan_checkpoint_size){fwrite(plan_checkpoints,1,plan_checkpoint_size,checkpoint_file);fflush(checkpoint_file);}
  FILE *capture=fopen("sdmc:/3ds/fitmeterbridge/last-plan.bin","wb");
@@ -547,10 +597,14 @@ static u32 execute_plan(const u8 *p,u32 n){
 }
 static int handle(int fd,u8 op,u32 id,const u8 *p,u32 n){
  Result r=0;u32 length=0;int relaunch=0;last_op=op;
- if(music_mode && (op==2 || op==4 || op==8 || op==15)){write32(reply,(u32)-1);return send_message(fd,op,1,id,reply,4);}
- if(recorder_active() && op!=1 && op!=14 && op!=18 && op!=19){write32(reply,(u32)-1);return send_message(fd,op,1,id,reply,4);}
- if(emulation_mode && op!=1 && op!=14 && op!=18 && op!=19 && op!=32 && op!=33 && op!=35 && op!=36 && op!=37 && op!=38 && op!=39 && op!=40 && op!=41 && op!=45){write32(reply,(u32)-1);return send_message(fd,op,1,id,reply,4);}
+ if(music_mode && (op==2 || op==4 || op==8 || op==15 || op==48)){write32(reply,(u32)-1);return send_message(fd,op,1,id,reply,4);}
+ if(recorder_active() && op!=1 && op!=14 && op!=18 && op!=19 && op!=49 && op!=50){write32(reply,(u32)-1);return send_message(fd,op,1,id,reply,4);}
+ if(emulation_mode && op!=1 && op!=14 && op!=18 && op!=19 && op!=49 && op!=50 && op!=32 && op!=33 && op!=35 && op!=36 && op!=37 && op!=38 && op!=39 && op!=40 && op!=41 && op!=45){write32(reply,(u32)-1);return send_message(fd,op,1,id,reply,4);}
  switch(op){
+ case 48:{if(n!=4){r=-1;break;}u8 plan[8]={0};write32(plan,read32(p));plan[4]=3;plan[6]=7;length=execute_plan(plan,8);if(!length)r=-1;break;}
+ case 49:{if(n!=4){r=-1;break;}int size=fm_sync_list(SYNC_DUMP_DIR,read32(p),(char *)reply,sizeof reply);if(size<0)r=-1;else length=size;break;}
+ case 50:{if(n!=8){r=-1;break;}int size=fm_sync_read_file(SYNC_DUMP_DIR,read32(p),read32(p+4),reply,4096);if(size<0)r=-1;else length=size;break;}
+
  case 45:fm_system_steps_json((char *)reply,sizeof reply);length=strlen((char *)reply);break;
  case 42:{
   if(emu_runtime_active() || n!=4 || read32(p)>65536){r=-1;break;}
@@ -602,8 +656,10 @@ static int handle(int fd,u8 op,u32 id,const u8 *p,u32 n){
   if(!firmware_upload){r=-1;break;}int failed=fclose(firmware_upload);firmware_upload=NULL;
   if(failed || firmware_received!=65536 || (firmware_crc^0xffffffff)!=firmware_expected_crc){r=-1;break;}
   u32 size,crc;if(asset_fingerprint("sdmc:/3ds/fitmeterbridge/asset.part",&size,&crc) || size!=65536 || crc!=firmware_expected_crc){r=-1;break;}
-  /* rename replaces the verified firmware only after the complete upload. */
-  if(rename("sdmc:/3ds/fitmeterbridge/asset.part",firmware_target))r=-1;
+  /* FAT cannot rename over an existing save. Verify, back up, install and
+   * roll back on error instead of failing every send after the first. */
+  r=(Result)fm_asset_install("sdmc:/3ds/fitmeterbridge/asset.part",firmware_target,firmware_expected_crc);
+  checkpoint("asset-commit-result",r);if(r)checkpoint("asset-commit-errno",errno);
   break;}
  case 32:{int size=emu_runtime_log(reply,8192);if(size<0)r=-1;else length=(u32)size;break;}
  case 44:{
@@ -776,7 +832,7 @@ static void lifecycle_hook(APT_HookType hook,void *unused){
 int main(int argc,char **argv){
  osSetSpeedupEnable(true);
  if(argc>0 && argv && argv[0]){if(!strncmp(argv[0],"sdmc:",5))snprintf(running_path,sizeof running_path,"%s",argv[0]);else if(argv[0][0]=='/')snprintf(running_path,sizeof running_path,"sdmc:%s",argv[0]);}
- gfxInitDefault();consoleInit(GFX_TOP,&top_console);consoleInit(GFX_BOTTOM,&bottom_console);gfxSetDoubleBuffering(GFX_TOP,true);gfxSetDoubleBuffering(GFX_BOTTOM,true);consoleSelect(&top_console);screen_result=gspLcdInit();lcd_initialized=R_SUCCEEDED(screen_result);mkdir("sdmc:/3ds/fitmeterbridge",0777);mkdir(CAPTURE_DIR,0777);
+ gfxInitDefault();consoleInit(GFX_TOP,&top_console);consoleInit(GFX_BOTTOM,&bottom_console);gfxSetDoubleBuffering(GFX_TOP,true);gfxSetDoubleBuffering(GFX_BOTTOM,true);consoleSelect(&top_console);screen_result=gspLcdInit();lcd_initialized=R_SUCCEEDED(screen_result);mkdir("sdmc:/3ds/fitmeterbridge",0777);mkdir(CAPTURE_DIR,0777);mkdir(SYNC_DUMP_DIR,0777);
  checkpoint_file=fopen("sdmc:/3ds/fitmeterbridge/bridge.log","a");checkpoint("boot-v" FM_APP_VERSION "",0);
  fm_system_steps_init();
  power_result=ptmSysmInit();power_initialized=R_SUCCEEDED(power_result);checkpoint("power-service-init",power_result);

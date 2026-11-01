@@ -10,6 +10,7 @@
 #include "pc/djui/djui_panel_menu.h"
 #include "pc/djui/djui_panel.h"
 #include "pc/djui/djui_selectionbox.h"
+#include "pc/djui/djui_text.h"
 #include "gfx_dimensions.h"
 #include <math.h>
 
@@ -46,6 +47,8 @@ static int fm_socket=-1,fm_initialized,fm_ignore_mouse;
 static struct sockaddr_in fm_address;
 static char fm_lcd_path[1024],fm_appearance_path[1024];
 static unsigned fm_appearance;
+static unsigned fm_sleep_mode=1,fm_update_timing,fm_temperature_unit,fm_height_unit;
+static char fm_options_path[1024];
 /* SM64 overrides atan2f with its game-axis convention; use the C library here. */
 static float fm_atan2(float y,float x){return (float)atan2((double)y,(double)x);}
 static u32 fm_u32(const u8 *p){return p[0]|((u32)p[1]<<8)|((u32)p[2]<<16)|((u32)p[3]<<24);}
@@ -57,6 +60,7 @@ static void fm_init(void){
     else snprintf(fm_lcd_path,sizeof fm_lcd_path,"%s/.local/share/sm64-fitmeter/lcd.bin",home?home:".");
     const char *slash=strrchr(fm_lcd_path,'/');
     if(slash){snprintf(fm_appearance_path,sizeof fm_appearance_path,"%.*s/appearance.txt",(int)(slash-fm_lcd_path),fm_lcd_path);FILE *appearance=fopen(fm_appearance_path,"r");unsigned value=0;if(appearance){if(fscanf(appearance,"%u",&value)==1 && value<2)fm_appearance=value;fclose(appearance);}}
+    if(slash){snprintf(fm_options_path,sizeof fm_options_path,"%.*s/meter-options.txt",(int)(slash-fm_lcd_path),fm_lcd_path);FILE *options=fopen(fm_options_path,"r");unsigned sleep=1,timing=0,temp=0,height=0;if(options){int fields=fscanf(options,"%u %u %u %u",&sleep,&timing,&temp,&height);if(fields>=2 && sleep<2 && timing<2){fm_sleep_mode=sleep;fm_update_timing=timing;if(fields==4 && temp<2 && height<2){fm_temperature_unit=temp;fm_height_unit=height;}}fclose(options);}}
     fm_socket=socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK,0);
     fm_address.sin_family=AF_INET;fm_address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     const char *port=getenv("FM_PORT");fm_address.sin_port=htons(port?atoi(port):33338);
@@ -71,11 +75,55 @@ static void fm_appearance_changed(struct DjuiBase *caller){
     FILE *file=fopen(fm_appearance_path,"w");if(file){fprintf(file,"%u\n",fm_appearance);fclose(file);}
     fprintf(stderr,"FitMeter appearance: %s\n",fm_appearance?"black":"white");
 }
+static void fm_options_changed(struct DjuiBase *caller){
+    (void)caller;char temp[1060];snprintf(temp,sizeof temp,"%s.tmp",fm_options_path);
+    FILE *file=fopen(temp,"w");if(file){fprintf(file,"%u %u %u %u\n",fm_sleep_mode,fm_update_timing,fm_temperature_unit,fm_height_unit);if(fclose(file)==0)rename(temp,fm_options_path);}
+    fprintf(stderr,"FitMeter options: sleep=%s timing=%s\n",fm_sleep_mode?"on":"off",fm_update_timing?"fast":"accurate");
+}
+static struct DjuiText *fm_transfer_text;
+static unsigned fm_transfer_id,fm_transfer_pending,fm_transfer_started;
+static char fm_transfer_message[768]="Manual transfer only. Open Fit Meter Bridge on your 3DS. The destination save is replaced; a backup is kept.";
+static void fm_transfer_status(const char *message){
+    snprintf(fm_transfer_message,sizeof fm_transfer_message,"%s",message);
+    if(fm_transfer_text)djui_text_set_text(fm_transfer_text,fm_transfer_message);
+}
+static void fm_transfer_request(const char *action){
+    if(fm_transfer_pending)return;
+    fm_init();fm_transfer_id++;if(!fm_transfer_id)fm_transfer_id++;
+    char packet[64];int n=snprintf(packet,sizeof packet,"FMT1 %u %s",fm_transfer_id,action);
+    if(fm_socket<0 || sendto(fm_socket,packet,n,MSG_DONTWAIT,(struct sockaddr*)&fm_address,sizeof fm_address)!=n){fm_transfer_status("Could not contact the local Fit Meter companion.");return;}
+    fm_transfer_pending=1;fm_transfer_started=SDL_GetTicks();
+    fm_transfer_status("Transferring save. Keep Fit Meter Bridge open on the 3DS...");
+}
+static void fm_transfer_send(struct DjuiBase *caller){(void)caller;fm_transfer_request("send");}
+static void fm_transfer_receive(struct DjuiBase *caller){(void)caller;fm_transfer_request("receive");}
+static void fm_transfer_destroy(struct DjuiBase *caller){(void)caller;fm_transfer_text=NULL;}
+static void fm_transfer_menu(struct DjuiBase *caller){
+    struct DjuiThreePanel *panel=djui_panel_menu_create("3DS save transfer",false);
+    struct DjuiBase *body=djui_three_panel_get_body(panel);
+    fm_transfer_text=djui_text_create(body,fm_transfer_message);
+    djui_base_set_size_type(&fm_transfer_text->base,DJUI_SVT_RELATIVE,DJUI_SVT_ABSOLUTE);
+    djui_base_set_size(&fm_transfer_text->base,1.0f,240);
+    djui_button_create(body,"Send PC meter save to 3DS",DJUI_BUTTON_STYLE_NORMAL,fm_transfer_send);
+    djui_button_create(body,"Receive 3DS meter save on PC",DJUI_BUTTON_STYLE_NORMAL,fm_transfer_receive);
+    djui_button_create(body,DLANG(MENU,BACK),DJUI_BUTTON_STYLE_BACK,djui_panel_menu_back);
+    struct DjuiPanel *p=djui_panel_add(caller,panel,NULL);
+    if(p)p->on_panel_destroy=fm_transfer_destroy;
+}
 void fm_settings_create(struct DjuiBase *caller){
     fm_init();struct DjuiThreePanel *panel=djui_panel_menu_create("Fit Meter",false);
     struct DjuiBase *body=djui_three_panel_get_body(panel);
     static char *choices[]={"White","Black"};
     djui_selectionbox_create(body,"Casing color",choices,2,&fm_appearance,fm_appearance_changed);
+    static char *sleep_choices[]={"Off","On"};
+    static char *timing_choices[]={"Accurate","Fast"};
+    djui_selectionbox_create(body,"Sleep mode",sleep_choices,2,&fm_sleep_mode,fm_options_changed);
+    djui_selectionbox_create(body,"Update timing",timing_choices,2,&fm_update_timing,fm_options_changed);
+    static char *temperature_choices[]={"Celsius","Fahrenheit"};
+    static char *height_choices[]={"Metres","Feet"};
+    djui_selectionbox_create(body,"Temperature units",temperature_choices,2,&fm_temperature_unit,fm_options_changed);
+    djui_selectionbox_create(body,"Height units",height_choices,2,&fm_height_unit,fm_options_changed);
+    djui_button_create(body,"3DS save transfer",DJUI_BUTTON_STYLE_NORMAL,fm_transfer_menu);
     djui_button_create(body,DLANG(MENU,BACK),DJUI_BUTTON_STYLE_BACK,djui_panel_menu_back);
     djui_panel_add(caller,panel,NULL);
 }
@@ -146,6 +194,9 @@ void fm_footstep(struct MarioState *m){
 }
 void fm_game_tick(void){
     fm_init();fm_frame++;
+    if(fm_transfer_pending && SDL_GetTicks()-fm_transfer_started>90000){
+        fm_transfer_pending=0;fm_transfer_status("No transfer result received. Check the companion log before retrying.");
+    }
     if(SDL_GetKeyboardFocus() && !SDL_GetRelativeMouseMode())SDL_ShowCursor(SDL_ENABLE);
     struct MarioState *m=&gMarioStates[0];
     if(fm_socket>=0 && m->marioObj && gCurrLevelNum>0){
@@ -157,6 +208,15 @@ void fm_game_tick(void){
     if(fm_socket>=0){
         static u8 packet[65536];int n;
         while((n=recv(fm_socket,packet,sizeof packet,MSG_DONTWAIT))>0){
+            if(n>5 && !memcmp(packet,"FMS1 ",5)){
+                unsigned ident=0;char phase[16];int used=0;
+                packet[n<65536?n:65535]=0;
+                if(sscanf((char*)packet,"FMS1 %u %15s %n",&ident,phase,&used)==2 && used>0 && ident==fm_transfer_id){
+                    fm_transfer_status((char*)packet+used);
+                    if(strcmp(phase,"busy"))fm_transfer_pending=0;
+                }
+                continue;
+            }
             if(n<12 || memcmp(packet,"FMA1",4))continue;
             unsigned sequence=fm_u32(packet+4),count=fm_u32(packet+8);
             if(count>16000 || (unsigned)n!=12+count*2 || (fm_audio_sequence && (int32_t)(sequence-fm_audio_sequence)<=0))continue;
@@ -175,7 +235,7 @@ void fm_game_tick(void){
         SDL_AtomicLock(&fm_audio_lock);fm_audio_left=left;fm_audio_right=right;SDL_AtomicUnlock(&fm_audio_lock);
     }
     /* Atomic companion replacement: complete snapshots only, one shared image for both displays. */
-    if(!(fm_frame%3)){
+    {
         u8 bytes[16+96*64];FILE *f=fopen(fm_lcd_path,"rb");
         if(f){size_t n=fread(bytes,1,sizeof bytes,f);fclose(f);
             if(n==sizeof bytes && !memcmp(bytes,"FML1",4) && fm_u32(bytes+4)!=fm_generation){

@@ -17,6 +17,7 @@ typedef struct {
 typedef struct {
  FmUartOps io;int active,fault,transmitting;
  uint64_t tx_start_us,tx_empty_us,rx_enabled_us;
+ uint32_t tx_rx_watermark; /* RX bytes collected before the current TX starts. */
  uint32_t tx_bytes,rx_bytes,tx_polls,line_errors,overruns,rx_polls;
  uint8_t lcr,mcr,last_lsr;
  int32_t result;

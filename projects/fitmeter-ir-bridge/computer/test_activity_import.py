@@ -19,7 +19,12 @@ class ActivityImport(unittest.TestCase):
     self.assertEqual(save.read_bytes()[32500:32509],original[32500:32509]);self.assertEqual(save.read_bytes()[:3200],original[:3200])
     out=p/f'read-{i}';subprocess.run([sys.executable,str(LAB/'bridge_replay.py'),'--mode','activity','--eeprom-in',str(save),'--output',str(out)],check=True,capture_output=True,timeout=20)
     r=json.loads((out/'report.json').read_text());self.assertTrue(r['passed']);data=bytes.fromhex(r['operations'][0]['hex'])
-    self.assertEqual(data[:len(expected)],expected);self.assertEqual(data[len(expected):len(expected)+16],b'\xff'*16,'Estimated samples must end here; older timestamp records remain at the far end of the circular buffer')
+    self.assertEqual(data[:len(expected)],expected)
+    # Native startup now preserves the existing clock-resume record. It follows
+    # the estimated minutes and is metadata, not seven extra activity samples.
+    tail=data[len(expected):len(expected)+16]
+    self.assertEqual(tail[3:7],bytes([30,10,26,0xfc]),'Retain the original date/resume footer')
+    self.assertEqual(tail[7:],b'\xff'*9,'No estimated samples may extend beyond the requested minutes')
     if previous is not None and i==1:self.assertEqual(data,previous)
     previous=data
    # A corrupt baseline must disable graph replacement instead of discarding it.

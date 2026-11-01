@@ -5,15 +5,30 @@
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
+#include <errno.h>
+#include "rl78/vendor/mem.h"
 #include "emu_runtime.h"
 #include "emu_pacing.h"
 #include "system_steps.h"
+#include "ir_retry.h"
+#include "step_import.h"
 static Thread thread;
 static volatile int active,finished;
-static unsigned game_profile;static uint32_t game_seed_steps,game_seed_pa=101325;static int game_seed_temp=150;
-const char *emu_runtime_eeprom_path(void){return game_profile?EMU_GAME_EEPROM_PATH:EMU_EEPROM_PATH;}
-int emu_runtime_game_profile(void){return game_profile!=0;}
-int emu_runtime_set_game_profile(unsigned enabled,uint32_t steps,uint32_t pa,int temp){if(active || enabled>1 || steps>99999999 || pa<30000 || pa>110000 || temp < -400 || temp>850)return -1;game_profile=enabled;game_seed_steps=steps;game_seed_pa=pa;game_seed_temp=temp;return 0;}
+static unsigned game_profile,last_engine_game_profile,source_preference_loaded;static uint32_t game_seed_pa=101325;static int game_seed_temp=150;
+static void load_source_preference(void);
+const char *emu_runtime_eeprom_path(void){load_source_preference();return game_profile?EMU_GAME_EEPROM_PATH:EMU_EEPROM_PATH;}
+int emu_runtime_game_profile(void){load_source_preference();return game_profile!=0;}
+static void load_source_preference(void){
+ if(source_preference_loaded)return;
+ source_preference_loaded=1;FILE *f=fopen("sdmc:/3ds/fitmeterbridge/source.txt","rb");
+ if(f){int c=fgetc(f);if(c=='0' || c=='1')game_profile=(unsigned)(c-'0');fclose(f);}
+}
+int emu_runtime_set_game_profile(unsigned enabled,uint32_t steps,uint32_t pa,int temp){
+ if(active || enabled>1 || steps>99999999 || pa<30000 || pa>110000 || temp < -400 || temp>850)return -1;
+ FILE *f=fopen("sdmc:/3ds/fitmeterbridge/source.txt","wb");if(!f)return -1;
+ int failed=fprintf(f,"%u\n",enabled)<0;if(fclose(f))failed=1;if(failed)return -1;
+ game_profile=enabled;source_preference_loaded=1;game_seed_pa=pa;game_seed_temp=temp;return 0;
+}
 static volatile unsigned buttons,cpu_pc,tx_packets,rx_packets;
 static volatile uint64_t virtual_ms,instructions;
 static uint64_t last_flush;
@@ -25,6 +40,9 @@ static uint64_t rate_ticks,rate_ms,speed_log_ticks;static double actual_speed;
 static char ir_log[IR_LOG_CAP];static size_t ir_log_used;static unsigned ir_log_dropped;
 static LightLock lock;
 static int lock_ready;
+static FmIrRetry ir_retry;
+static FmStepImport step_import;
+static char import_message[80]="Manual import only; no automatic step changes.";
 static FILE *log_file;
 static char line[8192];static size_t line_size;
 static uint8_t lcd[2048];static unsigned page,column,start_line,pending;
@@ -67,6 +85,7 @@ static void log_speed_context(const char *kind){
 int emu_runtime_ir_active(void){return ir_realtime;}
 void emu_engine_ir_mode(int enabled,uint64_t ms){
  if(ir_realtime==enabled)return;
+ fm_retry_clear(&ir_retry);
  if(!enabled && session_ir)session_ir(0);
  ir_realtime=enabled;
  if(enabled && session_ir)session_ir(1);
@@ -130,15 +149,19 @@ unsigned emu_runtime_generation(void){return lcd_generation;}
 void emu_engine_tone(unsigned period,unsigned duty,unsigned clock_hz){tone_clock_hz=clock_hz;tone_duty=duty;tone_period=period;}
 void emu_engine_activity_applied(uint32_t day,unsigned minutes){fm_system_steps_activity_applied(day,minutes);}
 int emu_engine_step_hours(uint32_t *day,uint16_t *hours,unsigned *minute){
- if(game_profile)return 0;
+ LightLock_Lock(&lock);int pending=fm_import_take_hours(&step_import,game_profile);LightLock_Unlock(&lock);
+ if(!pending)return 0;
  const FmSystemSteps *s=fm_system_steps_state();
  if(!s->valid || s->result || s->day!=(uint32_t)(osGetTime()/FM_DAY_MS))return 0;
  *day=s->day;memcpy(hours,s->hours,48);*minute=(unsigned)((osGetTime()/60000)%1440);return 1;
 }
 int emu_engine_system_steps(uint32_t *day,uint32_t *count,int force){
- if(game_profile)return 0;
+ (void)force;
+ LightLock_Lock(&lock);int pending=fm_import_take(&step_import,game_profile);LightLock_Unlock(&lock);
+ if(!pending)return 0;
  static char previous[1024];char status[1024],event[1100];
- int ready=fm_system_steps_read(day,count,force);
+ int ready=fm_system_steps_read(day,count,1);
+ LightLock_Lock(&lock);step_import.hours=ready!=0;snprintf(import_message,sizeof import_message,ready?"Imported %lu system steps.":"Import failed; step count unchanged.",ready?(unsigned long)*count:0UL);LightLock_Unlock(&lock);
  fm_system_steps_json(status,sizeof status);
  if(strcmp(previous,status)){snprintf(previous,sizeof previous,"%s",status);snprintf(event,sizeof event,"{\"event\":\"system_steps_source\",\"status\":%s}",status);log_line(event);}
  if(ready)fm_system_steps_applied(*count);
@@ -147,30 +170,66 @@ int emu_engine_system_steps(uint32_t *day,uint32_t *count,int force){
 void emu_engine_steps_applied(uint32_t day,uint32_t before,uint32_t after){
  fm_system_steps_applied(after);char event[256];snprintf(event,sizeof event,"{\"event\":\"system_steps_applied\",\"source\":\"3DS PTM hourly history\",\"day\":%lu,\"before\":%lu,\"steps\":%lu,\"absolute_total\":true}",(unsigned long)day,(unsigned long)before,(unsigned long)after);log_line(event);
 }
+int emu_runtime_request_step_import(void){
+ if(!lock_ready)return 0;
+ LightLock_Lock(&lock);int accepted=fm_import_request(&step_import,active,game_profile,ir_realtime);
+ snprintf(import_message,sizeof import_message,"%s",accepted?"Import requested...":game_profile?"Mario steps protected; use Activity Log profile.":ir_realtime?"Wait until Wii U sync has finished.":"Start the emulator first.");LightLock_Unlock(&lock);
+ log_line(accepted?"{\"event\":\"manual_step_import_requested\"}":"{\"event\":\"manual_step_import_rejected\"}");return accepted;
+}
+void emu_runtime_import_message(char *out,size_t n){
+ if(lock_ready)LightLock_Lock(&lock);
+ snprintf(out,n,"%s",import_message);
+ if(lock_ready)LightLock_Unlock(&lock);
+}
 int emu_engine_transmit(const uint8_t *data,unsigned size){
  if(!active)return -1;
- int r=send_ir?send_ir(data,size):-1;tx_packets++;return r;
+ int r=send_ir?send_ir(data,size):-1;tx_packets++;
+ if(!r)fm_retry_sent(&ir_retry,data,size);else fm_retry_clear(&ir_retry);return r;
 }
 int emu_engine_receive(uint8_t *data,unsigned cap,unsigned timeout,unsigned *waited){
  if(!active)return -1;
- int count=receive_ir?receive_ir(data,cap,timeout,waited):-1;if(count>0)rx_packets++;return count;
+ uint64_t begin=osGetTime();*waited=0;
+ for(;;){
+  unsigned elapsed=(unsigned)(osGetTime()-begin);
+  if(elapsed>=timeout && timeout){*waited=elapsed;return 0;}
+  unsigned part=0;int count=receive_ir?receive_ir(data,cap,timeout?timeout-elapsed:0,&part):-1;
+  if(count>0)rx_packets++;
+  if(count<=0 || !fm_retry_requested(&ir_retry,data,(unsigned)count)){
+   if(count>0)fm_retry_clear(&ir_retry);
+   *waited=(unsigned)(osGetTime()-begin);return count;
+  }
+  /* Consume retry at the transport boundary, before it overwrites the ROM's
+   * shared RX/TX buffer or advances its storage iterator. Never repair bytes. */
+  if(ir_retry.attempts>=FM_RETRY_LIMIT){
+   log_line("{\"event\":\"ir_retry_limit\"}");*waited=(unsigned)(osGetTime()-begin);return 0;
+  }
+  ir_retry.attempts++;
+  int r=send_ir?send_ir(ir_retry.packet,ir_retry.size):-1;tx_packets++;
+  char event[2300];int pos=snprintf(event,sizeof event,"{\"event\":\"ir_cached_retransmit\",\"bytes\":%u,\"attempt\":%u,\"result\":%d,\"hex\":\"",ir_retry.size,ir_retry.attempts,r);
+  for(unsigned i=0;i<ir_retry.size;i++)pos+=snprintf(event+pos,sizeof event-(size_t)pos,"%02x",ir_retry.packet[i]);
+  snprintf(event+pos,sizeof event-(size_t)pos,"\"}");log_line(event);
+  if(r || !active){*waited=(unsigned)(osGetTime()-begin);return active?0:-1;}
+ }
 }
 static void worker(void *unused){
+ last_engine_game_profile=game_profile;
+ fm_import_clear(&step_import);fm_retry_clear(&ir_retry);
  (void)unused;
  char clock[40];time_t now=(time_t)((int64_t)(osGetTime()/1000)-2208988800LL);struct tm date=*gmtime(&now);strftime(clock,sizeof clock,"%Y-%m-%dT%H:%M:%S",&date);
  char *argv[]={"fitmeter-engine","--firmware",EMU_ROM_PATH,"--scenario","normal","--debugger","--board-ui","--eeprom-in",(char*)emu_runtime_eeprom_path(),"--eeprom-out",(char*)emu_runtime_eeprom_path(),"--clock",clock,"--max-steps","1000000000000",NULL};
  log_line("{\"event\":\"3ds_emulator_start\",\"firmware_unmodified\":true,\"sensors_synthetic\":true,\"ir_transport\":\"direct-uart-temt\"}");
  log_speed_context("emulator_start_speed");
- char seed[16],pa[16],temp[16];snprintf(seed,sizeof seed,"%lu",(unsigned long)game_seed_steps);snprintf(pa,sizeof pa,"%lu",(unsigned long)game_seed_pa);snprintf(temp,sizeof temp,"%d",game_seed_temp);
+ char pa[16],temp[16];snprintf(pa,sizeof pa,"%lu",(unsigned long)game_seed_pa);snprintf(temp,sizeof temp,"%d",game_seed_temp);
  char *game_argv[26];int argc=15;memcpy(game_argv,argv,15*sizeof(char*));
- if(game_profile){game_argv[argc++]="--steps";game_argv[argc++]=seed;game_argv[argc++]="--pressure-pa";game_argv[argc++]=pa;game_argv[argc++]="--temperature-tenths-c";game_argv[argc++]=temp;}
+ if(game_profile){game_argv[argc++]="--pressure-pa";game_argv[argc++]=pa;game_argv[argc++]="--temperature-tenths-c";game_argv[argc++]=temp;}
  game_argv[argc]=NULL;
- log_line(game_profile?"{\"event\":\"data_source\",\"source\":\"Mario game save; PTM import disabled\"}":"{\"event\":\"data_source\",\"source\":\"3DS PTM\"}");
+ log_line(game_profile?"{\"event\":\"data_source\",\"source\":\"Mario game save; PTM import disabled\"}":"{\"event\":\"data_source\",\"source\":\"3DS PTM; manual import only\"}");
  emu_engine_main(argc,game_argv);emu_engine_ir_mode(0,virtual_ms);tone_period=0;active=0;finished=1;log_line("{\"event\":\"3ds_emulator_stopped\"}");
 }
 static uint32_t crc32(uint32_t c,const uint8_t *p,unsigned n){while(n--){c^=*p++;for(int i=0;i<8;i++)c=(c>>1)^((c&1)?0xedb88320u:0);}return c;}
 int emu_runtime_start(EmuTransmit tx,EmuReceive rx,EmuSession session){
  if(active)return 0;
+ load_source_preference();
  if(thread){if(threadJoin(thread,0)!=0)return -1;threadFree(thread);thread=NULL;}
  FILE *rom=fopen(EMU_ROM_PATH,"rb");if(!rom)return -2;uint8_t block[4096];size_t n;unsigned size=0;uint32_t crc=0xffffffff;
  while((n=fread(block,1,sizeof block,rom))){size+=(unsigned)n;crc=crc32(crc,block,n);}int bad=ferror(rom);fclose(rom);
@@ -189,6 +248,7 @@ int emu_runtime_start(EmuTransmit tx,EmuReceive rx,EmuSession session){
 void emu_runtime_stop(void){
  active=0;buttons=0;tone_period=0;
  if(thread && threadJoin(thread,UINT64_MAX)==0){threadFree(thread);thread=NULL;}
+ fm_import_clear(&step_import);fm_retry_clear(&ir_retry);
  if(audio_ready)ndspChnWaveBufClear(1);
  if(log_file){LightLock_Lock(&lock);fflush(log_file);LightLock_Unlock(&lock);}
 }
@@ -228,7 +288,18 @@ void emu_runtime_render(uint16_t *fb){
   }
  }
 }
-void emu_runtime_status(char *out,size_t cap){snprintf(out,cap,"{\"ir_realtime\":%s,\"effective_speed\":%.6f,\"actual_speed\":%.3f,\"speed\":%.6f,\"speed_index\":%u,\"speed_label\":\"%s\",\"active\":%s,\"finished\":%s,\"lcd_enabled\":%s,\"lcd_bytes\":%u,\"pc\":%u,\"virtual_ms\":%llu,\"instructions\":%llu,\"tx_packets\":%u,\"rx_packets\":%u}",ir_realtime?"true":"false",(double)fm_speed_numerator[fm_effective_speed(requested_speed,ir_realtime)]/fm_speed_denominator[fm_effective_speed(requested_speed,ir_realtime)],actual_speed,(double)fm_speed_numerator[requested_speed]/fm_speed_denominator[requested_speed],requested_speed,fm_speed_labels[requested_speed],active?"true":"false",finished?"true":"false",lcd_enabled?"true":"false",lcd_bytes_seen,cpu_pc,(unsigned long long)virtual_ms,(unsigned long long)instructions,tx_packets,rx_packets);}
+void emu_runtime_status(char *out,size_t cap){
+ load_source_preference();
+ const char *file_state="unreadable";errno=0;FILE *file=fopen(EMU_GAME_EEPROM_PATH,"rb");
+ if(file){if(!fseek(file,0,SEEK_END))file_state=ftell(file)==65536?"ready":"invalid";fclose(file);}else if(errno==ENOENT)file_state="missing";
+ unsigned ptr=mem_get_hi(0xffce0);int counter_valid=!active && game_profile && last_engine_game_profile && instructions>0 && ptr>=0xf400 && ptr<=0xfffc;
+ unsigned total=counter_valid?mem_get_si(0xf0000|ptr):0;
+ unsigned calptr=mem_get_hi(0xffcea);
+ unsigned live_steps=instructions>0 && ptr>=0xf400 && ptr<=0xfffc?mem_get_si(0xf0000|ptr):0;
+ unsigned live_calories=instructions>0 && calptr>=0xf400 && calptr<=0xfffc?mem_get_si(0xf0000|calptr):0;
+ unsigned year=mem_get_hi(0xff482),month=mem_get_qi(0xff480),day=mem_get_qi(0xff47f);char counter_day[16]="";
+ if(counter_valid && year>=2000 && year<=2099 && month>=1 && month<=12 && day>=1 && day<=31)snprintf(counter_day,sizeof counter_day,"%04u-%02u-%02u",year,month,day);
+ snprintf(out,cap,"{\"live_steps\":%u,\"live_calories\":%u,\"step_import_mode\":\"manual\",\"retry_policy\":\"cached-data-frame\",\"pre_tx_retry_policy\":\"satisfied-by-current-send\",\"ir_realtime\":%s,\"effective_speed\":%.6f,\"actual_speed\":%.3f,\"speed\":%.6f,\"speed_index\":%u,\"speed_label\":\"%s\",\"active\":%s,\"finished\":%s,\"lcd_enabled\":%s,\"lcd_bytes\":%u,\"pc\":%u,\"virtual_ms\":%llu,\"instructions\":%llu,\"tx_packets\":%u,\"rx_packets\":%u,\"game_profile\":%s,\"game_save_state\":\"%s\",\"native_counter_valid\":%s,\"native_steps\":%u,\"counter_day\":\"%s\"}",live_steps,live_calories,ir_realtime?"true":"false",(double)fm_speed_numerator[fm_effective_speed(requested_speed,ir_realtime)]/fm_speed_denominator[fm_effective_speed(requested_speed,ir_realtime)],actual_speed,(double)fm_speed_numerator[requested_speed]/fm_speed_denominator[requested_speed],requested_speed,fm_speed_labels[requested_speed],active?"true":"false",finished?"true":"false",lcd_enabled?"true":"false",lcd_bytes_seen,cpu_pc,(unsigned long long)virtual_ms,(unsigned long long)instructions,tx_packets,rx_packets,game_profile?"true":"false",file_state,counter_valid?"true":"false",total,counter_day);}
 int emu_runtime_lcd(uint8_t *out,size_t cap){
  if(cap<96*64 || !lock_ready)return -1;
  LightLock_Lock(&lock);

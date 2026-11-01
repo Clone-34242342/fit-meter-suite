@@ -49,14 +49,14 @@ class Integration(unittest.TestCase):
      f.command('game 123 800 2 80000 -100');f.command('tick 4000')
      f.command('game 123 800 2 100000 850');f.command('tick 4000')
      f.command('checkpoint');self.assertEqual(image.stat().st_size,65536)
-     self.assertGreater(sum(v!=0 for v in f.last_pixels[:96*40]),100, 'Sleeping HUD retained a partial clear instead of a complete frame')
+     self.assertFalse(f.lcd.enabled);self.assertFalse(any(f.last_pixels), 'Sleeping LCD must be blank')
     finally:f.close()
    import shutil
    (ROOT/'diagnostics').mkdir(exist_ok=True)
    shutil.copy2(image,ROOT/'diagnostics/test-meter.eeprom.bin')
    es=[json.loads(l) for l in (Path(td)/'events').read_text().splitlines()]
    steps=[e for e in es if e.get('event')=='native_step_total'];self.assertTrue(any(e['total']==123 for e in steps),steps[-3:])
-   met=[e for e in es if e.get('event')=='game_native_minute_met'];self.assertTrue(met);self.assertTrue(all(e['value']==800 for e in met))
+   met=[e for e in es if e.get('event')=='game_native_minute_met'];self.assertTrue(met);self.assertTrue(all(100<=e['value']<=800 for e in met));energy=[e for e in es if e.get('event')=='game_native_minute_energy'];self.assertEqual([e['value'] for e in met],[e['met100'] for e in energy])
    pressure=[e for e in es if e.get('event')=='native_pressure'];self.assertTrue(any(abs(e['pascals']-90000)<5 and abs(e['temperature_tenths_c']-400)<3 for e in pressure),pressure[-3:])
    self.assertTrue(any(abs(e['pascals']-80000)<5 and abs(e['temperature_tenths_c']+100)<3 for e in pressure),pressure[-5:])
    self.assertTrue(any(abs(e['pascals']-100000)<5 and abs(e['temperature_tenths_c']-850)<3 for e in pressure),pressure[-5:])

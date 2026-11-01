@@ -37,8 +37,8 @@ user cache so detached music services continue after the window closes.
 package with the main bridge/emulator `.3dsx` and legacy research `.3dsx`, plus
 SMDH metadata. Copy it to the SD card. Set the computer's LAN address in
 `3ds/fitmeterbridge/host.txt`; the included value is an example. On the bridge,
-X toggles the meter emulator; Y/B/A are left/middle/right. Place your own firmware at `sdmc:/3ds/fitmeterbridge/Fit Meter (World).bin`.
-The main bridge is version 1.68. The older research program is retained for reference.
+X toggles the meter emulator; Y/B/A are left/middle/right. Outside emulation, L captures a read-only physical-meter sync to SD. Place your own firmware at `sdmc:/3ds/fitmeterbridge/Fit Meter (World).bin`.
+The main bridge source/build is version 1.74 (read-only physical sync dumps/imports, native EEPROM restore and manual-only system step imports). The older research program is retained for reference.
 
 ## Required local files
 
@@ -71,9 +71,9 @@ Nintendo endorsement or ownership of Nintendo assets is made.
 - Mario footfalls feed persistent steps. Minute intensity/altitude history has
   passed native firmware readback. Temperature and pressure go through sensor
   compensation. Sky courses have chosen base elevations plus local climbing.
-- Mario activity intensity is still approximate: tiptoeing uses walking intensity,
-  slow footsteps may briefly fall to rest, and jumps/swimming/flying have no
-  validated dedicated exertion model. No one-step-per-jump rule was invented.
+- Mario activity intensity is still approximate: tiptoeing uses an estimated
+  1.8 MET light-activity input, walking 3.5 MET and running 8.0 MET. Jumps,
+  swimming and flying have no validated dedicated exertion model. No one-step-per-jump rule was invented.
 - The new jump-motion replay tests synthetic raw inputs through the native
   detector. They establish sensitivity, not physical jump accuracy.
 - Mario portraits are written via emulated Wii U portrait commands into a staged
@@ -82,8 +82,9 @@ Nintendo endorsement or ownership of Nintendo assets is made.
 - **R** cycles the meter camera; **L** or a corner-display click focuses its
   controls. D-pad Left/Down/Right maps to left/middle/right while focused.
 - The PC/3DS Mario save handoff exists but its full physical Wii U sync remains
-  unverified. Pull the updated 3DS save back after Wii U registration/sync before
-  resuming on PC; otherwise an older copy could overwrite newer pairing/history.
+  unverified. Mario launches offline using its local save. Use the manual transfer buttons
+  to retrieve Wii U changes or send new Mario activity; each transfer backs up
+  the copy it replaces.
 
 ## Source and documentation
 
@@ -97,6 +98,22 @@ Nintendo endorsement or ownership of Nintendo assets is made.
 | `packaging` | AppImage builder, path-selection launcher and KDE installer |
 
 Start with [documentation index](docs/README.md) and [build instructions](docs/BUILD.md).
+
+The November 1 source update includes manual PC/3DS save transfers, dual-bank
+Mario portrait refresh, native calorie cold-start restore, read-only physical
+meter capture/import tools, and the history-marker fix that lets the original
+Wii U parser reach older Mario recording sessions. See the project notes for
+which checks are offline and which physical behaviors remain unverified.
+
+The PC emulator also has an **offline PC Ball recreation** with left/right hands,
+center sleep/wake and A/B game modes; see [rules and controls](projects/fitmeter-rl78-lab/BALL.md).
+It is original host-side game code, not a Nintendo ROM emulator or RL78 payload.
+
+The PC emulator also has an **offline debugger-loaded Hello World** button.
+It executes original custom RL78 instructions in virtual RAM and drives the
+native LCD routines. **No IR Hello World sender or physical custom-code
+execution is implemented.** See [the saved investigation notes](docs/code-loading/README.md).
+
 Older documents retain the investigation history and can describe superseded
 states; this README and the status banner on each project describe this release.
 Personal binary profiles referenced by historical notes are not distributed.
@@ -114,10 +131,43 @@ are listed in `docs/package-manifest.json`.
 
 ## Temperature and display update (alpha.3)
 
-Mario’s meter stays awake while the game runs. Every original playable area
+Alpha.3 made Mario’s meter stay awake; the next update makes this a runtime
+Sleep mode setting, default On. Every original playable area
 has an explicit [base temperature in Fahrenheit](projects/sm64-fitmeter/TEMPERATURES.md).
 The starter’s Fahrenheit-numbers/Celsius-label mismatch is repaired with a
 backup; a wrong file selection at first launch can be corrected immediately.
 See the [original firmware unit-conversion investigation](projects/fitmeter-rl78-lab/UNIT_CONVERSIONS.md):
 Fahrenheit arithmetic is accurate within 0.08°F, while the LCD's feet conversion
 uses a coarse factor of three (8.56% low in magnitude). No ROM patch was made.
+
+## Save files and 3DS firmware placement
+
+PC Mario meter save: `~/.local/share/sm64-fitmeter/mario-meter.eeprom.bin`.
+3DS Mario meter save: `/3ds/fitmeterbridge/mario-meter.eeprom.bin` on the SD card.
+Put your own **64 KiB Fit Meter firmware** at
+`/3ds/fitmeterbridge/Fit Meter (World).bin` — that exact filename, not the Mario ROM.
+The ordinary 3DS Activity Log profile stays in the separate
+`/3ds/fitmeterbridge/emulated-meter.eeprom.bin` file.
+
+The PC emulator provides **Send Mario save to 3DS**, **Retrieve Mario save from 3DS**,
+and **Use 3DS Activity Log profile** buttons.
+See the [full location, backup, ROM and transfer guide](projects/sm64-fitmeter/SAVES.md).
+
+The current source also adds live Sleep mode and Update timing options,
+launch-time Mario portrait restoration, and PC save-transfer controls.
+See [meter settings](projects/sm64-fitmeter/ALWAYS_ON.md).
+
+### Follow the latest local Mario build
+
+For local development, install the menu entry with:
+
+```sh
+python3 packaging/install_desktop.py --follow-builds release
+```
+
+The Mario entry keeps its stable name and Applications path. That path is a
+symlink to the current build output. Future successful `build_appimages.py`
+builds update it automatically, including builds from another checkout. Images
+are built and self-tested under a temporary name before atomic publication, so
+an unfinished or failed build does not replace the last usable launcher. Normal
+installation without `--follow-builds` keeps independent AppImage copies.

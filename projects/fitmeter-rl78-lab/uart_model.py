@@ -11,7 +11,7 @@ SLEEP=C.CFUNCTYPE(None,C.c_void_p,C.c_uint)
 RECEIVE=C.CFUNCTYPE(None,C.c_void_p,C.POINTER(C.c_uint8),C.c_uint)
 class Ops(C.Structure):_fields_=[('context',C.c_void_p),('read',READ),('write',WRITE),('read_fifo',FREAD),('write_fifo',FWRITE),('now_us',NOW),('sleep_us',SLEEP),('receive',RECEIVE)]
 class Uart(C.Structure):
- _fields_=[('io',Ops),('active',C.c_int),('fault',C.c_int),('transmitting',C.c_int),('tx_start_us',C.c_uint64),('tx_empty_us',C.c_uint64),('rx_enabled_us',C.c_uint64),('tx_bytes',C.c_uint32),('rx_bytes',C.c_uint32),('tx_polls',C.c_uint32),('line_errors',C.c_uint32),('overruns',C.c_uint32),('rx_polls',C.c_uint32),('lcr',C.c_uint8),('mcr',C.c_uint8),('last_lsr',C.c_uint8),('result',C.c_int32)]
+ _fields_=[('io',Ops),('active',C.c_int),('fault',C.c_int),('transmitting',C.c_int),('tx_start_us',C.c_uint64),('tx_empty_us',C.c_uint64),('rx_enabled_us',C.c_uint64),('tx_rx_watermark',C.c_uint32),('tx_bytes',C.c_uint32),('rx_bytes',C.c_uint32),('tx_polls',C.c_uint32),('line_errors',C.c_uint32),('overruns',C.c_uint32),('rx_polls',C.c_uint32),('lcr',C.c_uint8),('mcr',C.c_uint8),('last_lsr',C.c_uint8),('result',C.c_int32)]
 class Bus:
  def __init__(self,frame,gap=250,cost=10):
   self.time=0;self.stop=0;self.mode=6;self.cost=cost;self.gap=gap;self.frame=frame;self.decoded=None;self.fifo=bytearray();self.consumed=0;self.result=bytearray();self.writes=[];self.sent=bytearray();self.overrun=False

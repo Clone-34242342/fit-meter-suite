@@ -48,12 +48,14 @@ def load_import(path):
     if len(result)==1 and not result['banks']:raise ValueError('Import contains no data')
     return result
 
-def verify_portraits(image,banks,binary=None):
+def verify_portraits(image,banks,binary=None,*,active=False):
     import subprocess
     from replay import ROOT,DEFAULT_FIRMWARE
     binary=binary or ROOT/'fitmeter-lab';checks=[]
+    flag=0 if Path(image).read_bytes()[0xfc53]==0 else 255
+    base=(0 if flag==255 else 127) if active else (127 if flag==255 else 0)
     for bank in banks:
-        record=MII_RECORDS[bank['bank']]
+        record=base+MII_RECORDS[bank['bank']]
         p=subprocess.run([str(binary),'--firmware',str(DEFAULT_FIRMWARE),'--scenario','record','--subcommand',str(record),'--eeprom-in',str(image)],capture_output=True,text=True,check=True,timeout=10)
         actual=next(e['hex'] for e in map(json.loads,p.stdout.splitlines()) if e.get('event')=='native_record_readback')
         checks.append({'bank':bank['bank'],'record':record,'passed':actual==bank['hex']})

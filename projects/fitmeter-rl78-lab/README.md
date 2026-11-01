@@ -1,3 +1,6 @@
+# World's First Fit Meter emulator
+
+Designed and developed with ❤️ by little_mac
 > **Release status:** See the [suite README](../../README.md) for current support, security limits and packaging. The detailed chronology below includes superseded experiments. Personal capture assets are omitted.
 
 # Fit Meter RL78 execution lab
@@ -315,3 +318,5 @@ synthetic matching word is a test input, not recovered physical calibration.
 ## Complete diagnostic reference
 
 [DIAGNOSTIC_REFERENCE.md](DIAGNOSTIC_REFERENCE.md) maps the live fields, factory stages, all nine NG codes, button controls, persistent writes, and the separate pin-gated serial manufacturing service. It distinguishes replayed behavior from static tracing and hardware unknowns.
+
+Custom RAM execution and IR-loader research: see [payloads/README.md](payloads/README.md). The offline Hello World button does not prove IR code execution.

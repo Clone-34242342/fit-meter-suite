@@ -1,0 +1,20 @@
+{
+  "pc_build_id": "e4a95129e67d0529",
+  "manual_menu_path": "Pause > Options > Fit Meter > 3DS save transfer",
+  "automatic_network_transfers": false,
+  "send_receive_buttons_render_verified": true,
+  "handoff_tests_passed": 13,
+  "runtime_and_dual_portrait_bank_tests_passed": 4,
+  "legacy_native_clock_custom_tests_passed": 3,
+  "native_lcd_portrait_matches_source_pixels": true,
+  "portrait_selector_record": "D5 at FC53",
+  "portrait_bank_offsets": [
+    "0000",
+    "48DC"
+  ],
+  "three_appimage_selftests_passed": true,
+  "live_3ds_save_overwritten_by_tests": false,
+  "launched_on_user_desktop": true,
+  "live_startup_portrait_refresh_verified": true,
+  "existing_native_steps_calories_restored": true
+}

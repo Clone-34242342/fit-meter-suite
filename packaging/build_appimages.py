@@ -26,7 +26,7 @@ projects=SHARE/'projects';lab=projects/'fitmeter-rl78-lab';native=SHARE/'native'
 # Build the same source we publish, including the new offline raw-sensor trace input.
 subprocess.run(['cc','-O2','-I'+str(lab/'vendor'),*[str(lab/n) for n in ['lab.c','memory.c','vendor/cpu.c','vendor/rl78.c','vendor/rl78-decode.c']],'-o',str(lab/'fitmeter-lab')],check=True)
 for src,target in [('protocol.c','protocol.so'),('ir_uart.c','production-uart.so')]:
- subprocess.run(['cc','-O2','-shared','-fPIC',str(projects/'fitmeter-ir-bridge/3ds/source'/src),'-o',str(native/target)],check=True)
+ subprocess.run(['cc','-O2','-shared','-fPIC',str(projects/'fitmeter-ir-bridge/3ds/source'/src),*([str(projects/'fitmeter-ir-bridge/3ds/source/sync_dump.c')] if src=='protocol.c' else []),'-o',str(native/target)],check=True)
 for name,binary in [('fitmeter-ir-bridge','fitmeterbridge'),('fitmeter-research','fitmeterlab')]:
  for ext in ['3dsx','smdh']:copy(INPUTS/name/'3ds'/f'{binary}.{ext}',projects/name/'3ds'/f'{binary}.{ext}')
 copy(INPUTS/'sm64-fitmeter/runtime',projects/'sm64-fitmeter/runtime')
@@ -109,6 +109,20 @@ exec "$CACHE/bin/python3.12" "$CACHE/share/fitmeter-suite/portable.py" {mode} "$
 '''
  (appdir/'AppRun').write_text(run);(appdir/'AppRun').chmod(0o755)
  env={**os.environ,'ARCH':'x86_64','APPIMAGE_EXTRACT_AND_RUN':'1'}
- with (BUILD/(slug+'-build.log')).open('w') as log:subprocess.run([str(tool),str(appdir),str(RELEASE/(slug+'-x86_64.AppImage'))],env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
- print('Built',slug,flush=True)
+ # Publish only a completed, self-tested image; an existing menu alias can
+ # continue launching the previous image throughout the build.
+ output=RELEASE/(slug+'-x86_64.AppImage');staged=output.with_name(output.name+'.next')
+ if staged.exists():staged.unlink()
+ with (BUILD/(slug+'-build.log')).open('w') as log:
+  subprocess.run([str(tool),str(appdir),str(staged)],env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
+  staged.chmod(0o755)
+  subprocess.run([str(staged),'--self-test'],env={**env,'QT_QPA_PLATFORM':'offscreen'},stdout=log,stderr=subprocess.STDOUT,check=True,timeout=120)
+ os.replace(staged,output)
+ if slug=='SM64-FitMeter':
+  alias=Path.home()/'Applications/FitMeterSuite'/output.name
+  # Explicit opt-in is installed by install_desktop.py --follow-builds.
+  if alias.is_symlink() and alias.resolve()!=output.resolve():
+   link=alias.with_name(alias.name+'.next-'+str(os.getpid()))
+   link.symlink_to(output.resolve());os.replace(link,alias)
+ print('Built and self-tested',slug,flush=True)
 (S/'docs/build-id.txt').write_text(build_id+'\n')

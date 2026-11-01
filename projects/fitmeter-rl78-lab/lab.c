@@ -54,10 +54,26 @@ static void board_interrupt(unsigned vector){
 
 static unsigned sensor_refresh_paused,normal_phase,normal_resume_phase,normal_sleep_requested;
 static int keep_display_awake;
+static int fast_sensor_updates;
+static unsigned long long fast_sensor_next_ms;
+static unsigned fast_sensor_poll_active;
+static int corrected_feet_display;
 static unsigned imported_steps,have_imported_steps,commit_imported_steps;
 static unsigned met_probe_count,met_probe_index;
 static unsigned game_active,game_steps,game_met100=100,game_activity;
-static uint64_t game_next_minute=60000;
+#include "hello_payload.h"
+static unsigned ram_payload_active;
+static unsigned game_history_flush_pending,game_minute_met100=100,game_last_minute_steps;
+/* Integrate game effort on the native virtual clock, across the actual native
+ * minute boundaries. No host rolling-minute phase or synthetic gait calories. */
+static unsigned game_instant_met100=100;
+static unsigned long long game_energy_last_ms,game_energy_net_met_ms,game_energy_snapshot_ms;
+static void game_integrate_energy(void){
+ if(game_active){
+  game_energy_net_met_ms+=(virtual_ms-game_energy_last_ms)*(game_instant_met100-100);
+  game_energy_last_ms=virtual_ms;
+ }
+}
 static unsigned requested_activity=255,motion_mode,motion_enabled,sensor_samples;
 
 static unsigned pose_preview,lcd_wake_latched,lcd_wake_resume;
@@ -92,6 +108,7 @@ static void sensor_sample(void){
 }
 static unsigned requested_page=255,clock_enabled,clock_initial[6],clock_last_second=999;
 
+static unsigned digital_buttons;
 static unsigned held_buttons,accel_command,accel_phase,accel_reg;
 static unsigned gpio_value(unsigned a,unsigned v){
  if(a==0xfff02)return (v|0x60)&~((held_buttons&1?0x20:0)|(held_buttons&2?0x40:0));
@@ -172,7 +189,7 @@ static void hex_event(const char *type,unsigned pointer,unsigned count){
  puts("\"}");
 }
 static void clock_state(void){
- if(!clock_enabled || normal_phase==0 || normal_phase==9 || normal_phase==10 || mem_get_hi(0xff482)<2000 || !memory[0xff480] || !memory[0xff47f])return;
+ if(ram_payload_active || !clock_enabled || normal_phase==0 || normal_phase==9 || normal_phase==10 || mem_get_hi(0xff482)<2000 || !memory[0xff480] || !memory[0xff47f])return;
  unsigned context=0xf0000|mem_get_hi(0xffcde);
  unsigned seconds=((memory[context+325]%5)*256+mem_get_hi(context+304))*3/64;
  if(seconds==clock_last_second)return;
@@ -183,18 +200,50 @@ static void debugger_state(void){
  clock_state();
  if(board_ui)printf("{\"event\":\"native_task_state\",\"sequencer_idle\":%u,\"sequencer_countdown\":%u,\"ir_pending\":%u,\"sequence_index\":%u,\"sequence_length\":%u}\n",memory[0xff5dd],mem_get_hi(0xff5de),memory[0xff5c8],mem_get_hi(0xff7f0),memory[0xff7ec]);
  if(trace_file)fflush(trace_file);
- printf("{\"event\":\"debugger_paused\",\"pc\":%u,\"steps\":%llu,\"ax\":%u,\"bc\":%u,\"de\":%u,\"hl\":%u,\"sp\":%u,\"psw\":%u,\"port2\":%u,\"port14\":%u}\n",pc,steps,get_reg(RL78_Reg_AX),get_reg(RL78_Reg_BC),get_reg(RL78_Reg_DE),get_reg(RL78_Reg_HL),get_reg(RL78_Reg_SP),get_reg(RL78_Reg_PSW),gpio_value(0xfff02,memory[0xfff02]),gpio_value(0xfff0e,memory[0xfff0e]));
- if(board_ui)printf("{\"event\":\"board_state\",\"virtual_ms\":%llu,\"button_event\":%u,\"factory_state\":%u,\"sensor_refresh_paused\":%u,\"virtual_step_count\":%lu,\"motion_mode\":%u,\"sensor_samples\":%u}\n",virtual_ms,memory[0xffc6a],memory[0xff76e],sensor_refresh_paused,mem_get_si(0xf0000|mem_get_hi(0xffce0)),motion_mode,sensor_samples);
+ printf("{\"event\":\"debugger_paused\",\"virtual_ms\":%llu,\"pc\":%u,\"steps\":%llu,\"ax\":%u,\"bc\":%u,\"de\":%u,\"hl\":%u,\"sp\":%u,\"psw\":%u,\"port2\":%u,\"port14\":%u}\n",virtual_ms,pc,steps,get_reg(RL78_Reg_AX),get_reg(RL78_Reg_BC),get_reg(RL78_Reg_DE),get_reg(RL78_Reg_HL),get_reg(RL78_Reg_SP),get_reg(RL78_Reg_PSW),gpio_value(0xfff02,memory[0xfff02]),gpio_value(0xfff0e,memory[0xfff0e]));
+ if(board_ui && !ram_payload_active)printf("{\"event\":\"board_state\",\"virtual_ms\":%llu,\"button_event\":%u,\"factory_state\":%u,\"sensor_refresh_paused\":%u,\"virtual_step_count\":%lu,\"motion_mode\":%u,\"sensor_samples\":%u}\n",virtual_ms,memory[0xffc6a],memory[0xff76e],sensor_refresh_paused,mem_get_si(0xf0000|mem_get_hi(0xffce0)),motion_mode,sensor_samples);
 }
 static int debugger_command(void){
- char line[256];debugger_state();
+ char line[1024];debugger_state();
  while(fgets(line,sizeof line,stdin)){
   unsigned count=0;
   line[strcspn(line,"\r\n")]=0;
   if(!strcmp(line,"quit")){stop_reason="debugger_closed";return -1;}
-  unsigned gs,gm,ga,gp;int gt;
-  if(board_ui && !strcmp(scenario,"normal") && sscanf(line,"game %u %u %u %u %d",&gs,&gm,&ga,&gp,&gt)==5 && gs<=99999999 && gm>=100 && gm<=1800 && ga<3 && gp>=30000 && gp<=110000 && gt>=-400 && gt<=850){
+  if(board_ui && !strcmp(scenario,"normal") && !strcmp(line,"payload hello")){
+   memcpy(memory+HELLO_BASE,hello_payload,sizeof hello_payload);
+   pc=HELLO_BASE;ram_payload_active=1;tick_mode=0;debugger_budget=1000000;
+   printf("{\"event\":\"ram_payload_loaded\",\"entry\":%u,\"bytes\":%u,\"loader\":\"offline-debugger\",\"ir_execution_proven\":false}\n",HELLO_BASE,(unsigned)sizeof hello_payload);
+   return 0;
+  }
+  char display_unit[16],unit_hex[361];
+  if(board_ui && eeprom_enabled && !strcmp(scenario,"normal") && sscanf(line,"units %15s %360s",display_unit,unit_hex)==2){
+   unsigned size=0,offset=0,pref=0,flag=0;
+   if(!strcmp(display_unit,"celsius") || !strcmp(display_unit,"fahrenheit")){size=60;offset=0x167c;flag=0x7f68;pref=!strcmp(display_unit,"celsius");}
+   if(!strcmp(display_unit,"metres") || !strcmp(display_unit,"feet")){size=60;offset=0x4440;flag=0x7f6a;pref=!strcmp(display_unit,"metres");}
+   int valid=size && strlen(unit_hex)==size*2;
+   for(unsigned i=0;valid && i<size*2;i++)if(!isxdigit((unsigned char)unit_hex[i]))valid=0;
+   if(valid){
+    for(unsigned i=0;i<size;i++){unsigned v;sscanf(unit_hex+i*2,"%2x",&v);virtual_eeprom[offset+i]=v;}
+    virtual_eeprom[flag]=pref;
+    if(flag==0x7f6a)corrected_feet_display=!pref;
+    memory[0xff20d]=255; /* Native full redraw of the selected page, including its unit label. */
+    event("host_display_units",flag,pref);debugger_state();continue;
+   }
+  }
+  if(board_ui && !strcmp(scenario,"normal") && (!strcmp(line,"display sleep on") || !strcmp(line,"display sleep off"))){
+   keep_display_awake=!strcmp(line,"display sleep off");event("host_keep_display_awake",0xff81e,keep_display_awake);debugger_state();continue;
+  }
+  if(board_ui && !strcmp(scenario,"normal") && (!strcmp(line,"sensor timing accurate") || !strcmp(line,"sensor timing fast"))){
+   fast_sensor_updates=!strcmp(line,"sensor timing fast");fast_sensor_next_ms=virtual_ms;event("host_fast_sensor_updates",0xff47a,fast_sensor_updates);debugger_state();continue;
+  }
+  unsigned gs,gm,ga,gp,gi;int gt;int game_fields;
+  if(board_ui && !strcmp(scenario,"normal") && (game_fields=sscanf(line,"game %u %u %u %u %d %u",&gs,&gm,&ga,&gp,&gt,&gi))>=5 && gs<=99999999 && gm>=100 && gm<=1800 && (game_fields==5 || (gi>=100 && gi<=1800)) && ga<3 && gp>=30000 && gp<=110000 && gt>=-400 && gt<=850){
+   if(!game_active){game_last_minute_steps=gs;game_energy_last_ms=virtual_ms;}
+   game_integrate_energy();game_instant_met100=game_fields==6?gi:gm;
    game_active=1;game_steps=gs;game_met100=gm;game_activity=ga;
+   /* Normal virtual-game recording remains enabled while the LCD sleeps.
+    * The adapter enters after boot's UI states which normally enable 769. */
+   memory[0xff769]=1;
    fm_pressure_environment(&pressure,gp,gt);motion_enabled=1;motion_mode=ga;
    printf("{\"event\":\"game_sensor_input\",\"steps\":%u,\"met100\":%u,\"activity\":%u,\"pressure_pa\":%u,\"temperature_tenths_c\":%d}\n",gs,gm,ga,gp,gt);debugger_state();continue;
   }
@@ -206,9 +255,13 @@ static int debugger_command(void){
   if(board_ui && !strcmp(scenario,"normal") && !strcmp(line,"pose auto")){pose_preview=0;debugger_state();continue;}
   if(board_ui && !strcmp(scenario,"normal") && sscanf(line,"pose %u",&count)==1 && count<4){requested_activity=count;pose_preview=1;debugger_state();continue;}
   if(board_ui && !strcmp(scenario,"normal") && !strcmp(line,"page steps")){requested_page=6;debugger_state();continue;}
+  if(board_ui && !strcmp(scenario,"normal") && sscanf(line,"page %u",&count)==1 && count>=6 && count<=16){requested_page=count;debugger_state();continue;}
   if(board_ui && !strcmp(scenario,"normal") && !strcmp(line,"sleep")){normal_sleep_requested=1;debugger_state();continue;}
   if(board_ui && sscanf(line,"tick %u",&count)==1 && count>=1 && count<=10000){tick_mode=1;tick_target=virtual_ms+count;debugger_budget=50000000;return 0;}
   if(sscanf(line,"step %u",&count)==1 && count>=1 && count<=10000){tick_mode=0;debugger_budget=count;return 0;}
+  if(board_ui && !strcmp(scenario,"normal") && (!strcmp(line,"input digital on") || !strcmp(line,"input digital off"))){
+   digital_buttons=!strcmp(line,"input digital on");event("digital_button_input",0x1203,digital_buttons);debugger_state();continue;
+  }
   char name[32],action[32];
   if(sscanf(line,"key %31s %31s",name,action)==2){
    unsigned address=0,logical=0;
@@ -217,7 +270,21 @@ static int debugger_command(void){
    else if(!strcmp(name,"center")){address=0xfff02;logical=2;}
    else if(!strcmp(name,"right")){address=0xfff0e;logical=4;}
    if(address && (!strcmp(action,"down") || !strcmp(action,"up"))){
-    unsigned down=!strcmp(action,"down");if(down)held_buttons|=logical;else held_buttons&=~logical;
+    unsigned down=!strcmp(action,"down"),changed=((held_buttons&logical)!=0)!=down;
+    if(down)held_buttons|=logical;else held_buttons&=~logical;
+    if(digital_buttons && changed){
+     unsigned index=logical==1?0:logical==2?1:2;
+     /* SDL buttons are already debounced. Seed the prior contact sample so
+      * untouched native 1203 recognizes this digital edge on its next poll.
+      * A delivered release (state 1) is idle for a subsequent digital press.
+      * Native 12A4, hold counters, RTC and all other tasks keep their timing. */
+     memory[0xff116+index]=down?1:0;
+     /* 12A4 also rejects new events for five polls (~234 ms). That is a
+      * contact/chatter guard, not the center hold timer at F11A. A new SDL
+      * edge is authoritative; do not discard a deliberate second tap. */
+     memory[0xff119]=0;
+     if(down && memory[0xff113+index]==1)memory[0xff113+index]=0;
+    }
     printf("{\"event\":\"button\",\"name\":\"%s\",\"pressed\":%s,\"address\":%u,\"value\":%u}\n",name,down?"true":"false",address,gpio_value(address,memory[address]));
    }
   }
@@ -228,7 +295,23 @@ static int debugger_command(void){
 static void normal_call(unsigned address,unsigned ax){
  set_reg(RL78_Reg_AX,ax);unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),NORMAL_RETURN_PC);pc=address;
 }
+#include "boot_restore.h"
 static int hardware_hook(void){
+ /* Fast full conversions must not execute the startup reference-height stores.
+  * Skip before PUSH HL at 1584, after the new current altitude is stored. The
+  * target resumes with the same stack at 15A2. Never expose transient reset
+  * references to native timer/altitude processing, even during the conversion. */
+ if(fast_sensor_poll_active && pc==0x1584){pc=0x15a2;return 1;}
+
+ /* Optional Mario display correction: the ROM multiplies metres by 3 here.
+  * Use the exact international-foot ratio only when its Feet menu option is
+  * selected. Leave sensor compensation and stored native history unchanged. */
+ if(corrected_feet_display && board_ui && !strcmp(scenario,"normal") && pc==0x885e){
+  unsigned context=0xf0000|mem_get_hi(0xffcde);
+  int32_t cm=(int32_t)((uint32_t)mem_get_si(context+76)-(uint32_t)mem_get_si(0xff5ba));
+  int feet=(int)((int64_t)cm*25/762);if(feet>9999)feet=9999;if(feet< -9999)feet=-9999;
+  set_reg(RL78_Reg_AX,(uint16_t)feet);event("host_corrected_feet",0x885e,(unsigned)(uint16_t)feet);
+ }
  /* Mario's always-visible HUD is not battery powered. Refresh only the normal
   * pages' idle countdown before native housekeeping decrements it. Connection
   * mode 19 and its genuine IR deadline remain untouched. This is an explicit
@@ -249,13 +332,52 @@ static int hardware_hook(void){
   unsigned context=0xf0000|get_reg(RL78_Reg_HL);
   printf("{\"event\":\"temperature_digits\",\"negative\":%s,\"digits\":[%u,%u,%u,%u]}\n",pc==0x8a25?"true":"false",mem_get_qi(context+2),mem_get_qi(context+3),mem_get_qi(context+4),mem_get_qi(context+5));
  }
- if(game_active && pc==0x45e2){unsigned context=0xf0000|mem_get_hi(0xffcde);mem_put_si(context+44,game_met100);event("game_native_minute_met",context+44,game_met100);}
+ if(game_active && pc==0xb58d){
+  /* Original B58D divides five net-effort windows by five, multiplies by
+   * the registered profile's factor at +198, then accumulates Q10 calories.
+   * B1EE adds the resting 1 MET only for the gross/display path. Supply net
+   * Q10 effort here, before that ORIGINAL arithmetic, not after serialization. */
+  game_integrate_energy();
+  unsigned context=0xf0000|mem_get_hi(0xffcde);
+  unsigned long long net=game_energy_net_met_ms;
+  unsigned sum=(unsigned)((net*5*1024+3000000)/6000000);
+  game_minute_met100=100+(unsigned)((net+30000)/60000);
+  if(game_minute_met100>1800)game_minute_met100=1800;
+  mem_put_si(context+32,sum);mem_put_si(0xffd02,sum);
+  game_energy_net_met_ms=0;game_energy_snapshot_ms=virtual_ms;
+  printf("{\"event\":\"game_native_minute_energy\",\"met100\":%u,\"net_met100_ms\":%llu,\"native_q10_sum\":%u,\"profile_factor\":%u,\"virtual_ms\":%llu}\n",game_minute_met100,net,sum,mem_get_hi(context+198),virtual_ms);
+ }
+ if(game_active && pc==0xb644){
+  unsigned context=0xf0000|mem_get_hi(0xffcde);
+  printf("{\"event\":\"game_native_calories\",\"calories\":%u,\"accumulator_q10\":%lu,\"virtual_ms\":%llu}\n",mem_get_hi(0xf0000|mem_get_hi(0xffcea)),mem_get_si(context+20),virtual_ms);
+ }
+ if(game_active && pc==0x0fdb){
+  /* Feed the original minute classifier, before it selects the activity tag.
+   * These are authoritative Mario footfalls and the documented MET estimate,
+   * not a class/color invented by the HUD. The native clock calls this once. */
+  unsigned sp=get_reg(RL78_Reg_SP),count=game_steps>=game_last_minute_steps?game_steps-game_last_minute_steps:game_steps;
+  if(count>65529)count=65529;
+  game_last_minute_steps=game_steps;
+  if(!game_energy_snapshot_ms || virtual_ms-game_energy_snapshot_ms>1000)game_minute_met100=game_met100;
+  mem_put_hi(0xf0000|((sp+4)&65535),count);
+  mem_put_hi(0xf0000|((sp+6)&65535),game_minute_met100);
+  mem_put_hi(0xf0000|((sp+8)&65535),0);
+  printf("{\"event\":\"game_native_minute_inputs\",\"steps\":%u,\"met100\":%u,\"virtual_ms\":%llu}\n",count,game_minute_met100,virtual_ms);
+ }
+ if(game_active && pc==0x43c8){game_history_flush_pending=1;unsigned context=0xf0000|mem_get_hi(0xffcde);
+  printf("{\"event\":\"game_native_minute_altitude\",\"delta_cm\":%ld,\"activity_tag\":%u,\"virtual_ms\":%llu}\n",(long)(int32_t)mem_get_si(context+96),memory[0xff48e],virtual_ms);
+ }
+ if(game_active && pc==0x45e2){unsigned context=0xf0000|mem_get_hi(0xffcde);mem_put_si(context+44,game_minute_met100);event("game_native_minute_met",context+44,game_minute_met100);}
  if(game_active && board_ui && !strcmp(scenario,"normal") && pc==NORMAL_RETURN_PC && normal_phase==16){
   unsigned pointer=0xf0000|mem_get_hi(0xffce0);
   if(mem_get_si(pointer)!=game_steps){mem_put_si(pointer,game_steps);commit_imported_steps=1;}
  }
 
  if(board_ui && pc==0x887e)printf("{\"event\":\"native_altitude_display\",\"value\":%d,\"virtual_ms\":%llu}\n",(int16_t)mem_get_hi((0xf0000|get_reg(RL78_Reg_HL))+6),virtual_ms);
+ if(board_ui && !strcmp(scenario,"normal") && pc==0x89e5){
+  unsigned context=0xf0000|get_reg(RL78_Reg_HL);
+  printf("{\"event\":\"native_temperature_display\",\"value\":%d,\"celsius\":%u,\"virtual_ms\":%llu}\n",(int16_t)mem_get_hi(context+6),mem_get_qi(context+1)!=0,virtual_ms);
+ }
  if(board_ui && pc==0x1578)printf("{\"event\":\"native_altitude_initial\",\"value\":%ld,\"virtual_ms\":%llu}\n",(long)(int32_t)((unsigned)get_reg(RL78_Reg_BC)|((unsigned)get_reg(RL78_Reg_DE)<<16)),virtual_ms);
  if(board_ui && (pc==0x1dc || pc==0x156d))printf("{\"event\":\"native_pressure\",\"pascals\":%u,\"temperature_tenths_c\":%d,\"virtual_ms\":%llu}\n",(unsigned)get_reg(RL78_Reg_BC)|((unsigned)get_reg(RL78_Reg_DE)<<16),(int16_t)mem_get_hi(0xff5ae),virtual_ms);
  if(board_ui && pc==0x27b)event("native_button_sample",0x1203,held_buttons);
@@ -269,15 +391,7 @@ static int hardware_hook(void){
  if(!strcmp(scenario,"record") && pc==0x1000){unsigned n=get_reg(RL78_Reg_BC);if(n>4096){stop_reason="record_length_invalid";return -1;}hex_event("native_record_readback",0xff822,n);stop_reason="record_readback";return -1;}
 
  if(board_ui && !strcmp(scenario,"normal") && pc==NORMAL_RETURN_PC){
-  if(normal_phase==26){
-   unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-2)&65535);mem_put_hi(0xf0000|((sp-2)&65535),2);
-   normal_phase=27;normal_call(0x6616,mem_get_hi(0xff73e));return 1;
-  }
-  if(normal_phase==27 || normal_phase==28){
-   unsigned previous=normal_phase,sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp+2)&65535);
-   set_reg(RL78_Reg_SP,sp&65535);mem_put_hi(0xf0000|(sp&65535),previous==27?0:4);
-   normal_phase=previous==27?28:25;normal_call(0x6616,mem_get_hi(previous==27?0xff742:0xff746));return 1;
-  }
+  if(normal_phase==26){normal_phase=16;return 1;}
   if(normal_phase==24){normal_phase=16;return 1;}
   if(normal_phase==25){set_reg(RL78_Reg_SP,(get_reg(RL78_Reg_SP)+2)&65535);normal_phase=16;return 1;}
   if(normal_phase==22){normal_phase=16;return 1;}
@@ -291,8 +405,14 @@ static int hardware_hook(void){
    event("native_interval_lcd_ready",0x8505,2);normal_call(0x8505,0);return 1;
   }
   if(normal_phase==17){normal_phase=16;normal_call(0x67cd,0);return 1;}
-  if(normal_phase==16 && game_active && virtual_ms>=game_next_minute){
-   game_next_minute+=60000;memory[0xff765]=1;memory[0xff766]=1;normal_phase=26;normal_call(0x5d32,0);return 1;
+  if(normal_phase==16 && game_history_flush_pending){
+   /* The native minute task has already computed and stored its samples.
+    * Flush its three streams only after that task returns; do not create a
+    * competing host minute which can consume a stale/duplicate altitude. */
+   /* 6ADF clears the previous FD anchor before replacing it, finalizes
+    * pending RLE runs, and saves daily totals too. Calling only 6616 leaves
+    * stale FD bytes which Wii Fit U mistakes for an end of history. */
+   game_history_flush_pending=0;normal_phase=26;normal_call(0x6adf,0);return 1;
   }
   if(normal_phase==16 && met_probe_index<met_probe_count){
    unsigned context=0xf0000|mem_get_hi(0xffcde);static const unsigned code[]={10,0,0,20,20};
@@ -325,17 +445,50 @@ static int hardware_hook(void){
    unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-2)&65535);mem_put_hi(0xf0000|((sp-2)&65535),0xf492);normal_call(0x3f57,0x97);normal_phase=1;
   }else if(normal_phase==1){set_reg(RL78_Reg_SP,(get_reg(RL78_Reg_SP)+2)&65535);if(have_imported_steps)mem_put_si(0xf0000|mem_get_hi(0xffce0),imported_steps);last_step_total=mem_get_si(0xf0000|mem_get_hi(0xffce0));
    event("normal_meter_ready",pc,memory[0xff492]);
-   if(clock_enabled){memory[0xffe96]=0;for(unsigned i=0;i<5;i++)memory[0xffe97+i]=clock_initial[i];normal_phase=10;normal_call(0x6a99,0);}
+   if(clock_enabled){boot_clock();boot_clock_record();}
    else{normal_phase=19;normal_call(0x8403,0);}}
-  else if(normal_phase==10){
+  else if(normal_phase==34){set_reg(RL78_Reg_SP,(get_reg(RL78_Reg_SP)+4)&65535);boot_history_read(1,30);return 1;}
+  else if(normal_phase==30){boot_saved_calories=boot_history_value();boot_history_read(3,31);return 1;}
+  else if(normal_phase==31){
+   boot_saved_steps=boot_history_value();
+   unsigned today=(2000+clock_initial[0])*10000+clock_initial[1]*100+clock_initial[2];
+   unsigned step_day=restore_date(0xd44a,120,2),cal_day=restore_date(0xac72,120,2);
+   if(step_day!=today || boot_saved_steps>65529)boot_saved_steps=0;
+   if(cal_day!=today || boot_saved_calories>=0xfffc)boot_saved_calories=0;
+   if(!have_imported_steps)mem_put_si(0xf0000|mem_get_hi(0xffce0),boot_saved_steps);
+   mem_put_si(0xf0000|mem_get_hi(0xffcea),boot_saved_calories);
+   /* B58D derives the visible counter from this daily net-energy Q10 sum.
+    * Restoring only the counter loses prior calories at the next minute. */
+   mem_put_si((0xf0000|mem_get_hi(0xffcde))+20,boot_saved_calories*1024u);
+   boot_restore_valid=step_day || cal_day || restore_date(0x8512,10080,1) || restore_date(0xd4c2,10080,1);
+   if(boot_restore_valid){normal_phase=32;normal_call(0x3ff5,0);return 1;}
+   normal_phase=32;
+  }
+  else if(normal_phase==32){normal_phase=33;normal_call(0x4a0d,0);return 1;}
+  else if(normal_phase==33){
+   printf("{\"event\":\"eeprom_startup_restore\",\"steps\":%lu,\"calories\":%lu,\"calorie_accumulator_q10\":%lu,\"met_cursor\":%u,\"alt_cursor\":%u,\"daily_cursor\":%u,\"source\":\"native EEPROM history\"}\n",mem_get_si(0xf0000|mem_get_hi(0xffce0)),mem_get_si(0xf0000|mem_get_hi(0xffcea)),mem_get_si((0xf0000|mem_get_hi(0xffcde))+20),mem_get_hi(0xff742),mem_get_hi(0xff73e),mem_get_hi(0xff74c));
+   last_step_total=mem_get_si(0xf0000|mem_get_hi(0xffce0));
+
    unsigned context=0xf0000|mem_get_hi(0xffcde),ticks=(clock_initial[5]*64+2)/3;
    mem_put_hi(context+304,ticks%256);memory[context+325]=ticks/256;
    normal_phase=19;normal_call(0x8403,0);
   }
   else if(normal_phase==7){normal_phase=20;normal_call(0x7192,0);}
   else if(normal_phase==6){normal_phase=20;normal_call(0x7192,0);}
-  else if(normal_phase==20){normal_phase=21;normal_call(0x14f7,0);}
-  else if(normal_phase==21){normal_phase=4;normal_call(0x15cc,0);}
+  else if(normal_phase==20){
+   /* Opt-in live sensor mode: request the original full conversion path at
+    * most four times a second. Native compensation, clock, and history stay
+    * on their normal paths. Never alter an IR session's timing. */
+   if(fast_sensor_updates && memory[0xff479]>=6 && memory[0xff479]<=18 && virtual_ms>=fast_sensor_next_ms){
+    fast_sensor_poll_active=1;
+    fast_sensor_next_ms=virtual_ms+250;memory[0xff47a]=1;event("host_fast_sensor_poll",0xff47a,1);
+   }
+   normal_phase=21;normal_call(0x14f7,0);
+  }
+  else if(normal_phase==21){
+   fast_sensor_poll_active=0;
+   normal_phase=4;normal_call(0x15cc,0);
+  }
   else if(normal_phase==4){normal_phase=5;normal_call(0xa502,0);}
   else{normal_phase=17;normal_call(0x5d32,0); /* Native deferred-task dispatcher, main 14DC. */}
   return 1;
@@ -440,7 +593,7 @@ int main(int argc,char **argv){
   else if(!strcmp(key,"--accel-trace"))load_accel_trace(value);
   else if(!strcmp(key,"--motion")){motion_enabled=1;if(!strcmp(value,"stationary"))motion_mode=0;else if(!strcmp(value,"walk"))motion_mode=1;else if(!strcmp(value,"run"))motion_mode=2;else usage(argv[0]);}
   else if(!strcmp(key,"--steps")){char *end;unsigned long count=strtoul(value,&end,10);if(*end || count>99999999)usage(argv[0]);imported_steps=count;have_imported_steps=1;}
-  else if(!strcmp(key,"--clock")){unsigned y,mo,d,h,mi,se;if(sscanf(value,"%u-%u-%uT%u:%u:%u",&y,&mo,&d,&h,&mi,&se)!=6 || y<2000 || y>2099 || mo<1 || mo>12 || d<1 || d>31 || h>23 || mi>59 || se>59)usage(argv[0]);clock_enabled=1;clock_initial[0]=y-2000;clock_initial[1]=mo;clock_initial[2]=d;clock_initial[3]=h;clock_initial[4]=mi;clock_initial[5]=se;game_next_minute=(60-se)*1000u;}
+  else if(!strcmp(key,"--clock")){unsigned y,mo,d,h,mi,se;if(sscanf(value,"%u-%u-%uT%u:%u:%u",&y,&mo,&d,&h,&mi,&se)!=6 || y<2000 || y>2099 || mo<1 || mo>12 || d<1 || d>31 || h>23 || mi>59 || se>59)usage(argv[0]);clock_enabled=1;clock_initial[0]=y-2000;clock_initial[1]=mo;clock_initial[2]=d;clock_initial[3]=h;clock_initial[4]=mi;clock_initial[5]=se;}
   else if(!strcmp(key,"--scenario"))scenario=value;
   else if(!strcmp(key,"--max-steps"))limit=strtoull(value,0,0);
   else if(!strcmp(key,"--trace"))trace_path=value;
@@ -466,6 +619,12 @@ int main(int argc,char **argv){
    pc=0x1ae4;mem_put_psi(0xfeffc,NORMAL_RETURN_PC);set_reg(RL78_Reg_AX,0xf5e8);debugger_active=1;
    memory[0xff484]=43;memory[0xff809]=11; /* Native startup 1B4C/1B50 timer phases; focused boot fixture. */
    memory[0xff479]=18;memory[0xff20d]=255;memory[0xff492]=255;memory[0xff5dd]=1;
+  }
+  else if(!strcmp(scenario,"portrait-select")){
+   if(subcommand!=0 && subcommand!=255)usage(argv[0]);
+   /* Same record-D5 write used by original sync finalization at 6A40. */
+   pc=0x3d11;set_reg(RL78_Reg_AX,0xd5);memory[0xffb08]=subcommand;
+   mem_put_hi(0xff000,0xfb08);mem_put_hi(0xff002,0);
   }
   else if(!strcmp(scenario,"record")){pc=0x3f57;set_reg(RL78_Reg_AX,subcommand);mem_put_hi(0xff000,0xf822);}
   /* Explicit post-sensor fixture: execute the untouched native temperature UI.
@@ -504,16 +663,21 @@ int main(int argc,char **argv){
  if(result)stop_reason="cpu_trap";
  else for(steps=0;steps<limit;steps++){
   executing_pc=pc;if(pc<65536)hits[pc]++;
+  if(ram_payload_active==1 && pc==HELLO_HALT){
+   ram_payload_active=2;debugger_budget=0;tick_mode=0;
+   printf("{\"event\":\"ram_payload_complete\",\"pc\":%u,\"loader\":\"offline-debugger\",\"ir_execution_proven\":false}\n",pc);
+  }
+
   if(debugger_active && !debugger_budget && debugger_command()<0)break;
   if(debugger_active && debugger_budget)debugger_budget--;
   if(tau6_running && pc==0x3f6)tau6_running=0;
-  if(board_ui && !strcmp(scenario,"normal") && tau6_due_us && board_us>=tau6_due_us && !tau6_running && !(memory[0xfffe6]&0x40) && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
+  if(!ram_payload_active && board_ui && !strcmp(scenario,"normal") && tau6_due_us && board_us>=tau6_due_us && !tau6_running && !(memory[0xfffe6]&0x40) && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
    uint64_t period=board_tau_period(6);if(!period){stop_reason="unsupported_timer_clock";break;}
    tau6_due_us+=period;tau6_running=1;memory[0xfffe2]&=~0x40;
    event("native_tau06_interrupt",0x46,0);board_interrupt(0x46);
   }
   if(interval_running && pc==0x382)interval_running=0;
-  if(board_ui && !strcmp(scenario,"normal") && interval_ready && !interval_running && interval_due_us && board_us>=interval_due_us && (mem_get_hi(0xfff90)&0x8000) && !(memory[0xfffe7]&4) && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
+  if(!ram_payload_active && board_ui && !strcmp(scenario,"normal") && interval_ready && !interval_running && interval_due_us && board_us>=interval_due_us && (mem_get_hi(0xfff90)&0x8000) && !(memory[0xfffe7]&4) && (get_reg(RL78_Reg_PSW)&RL78_PSW_IE)){
    uint64_t period=fm_interval_us(mem_get_hi(0xfff90),memory[0xf00f3]);
    if(period){interval_due_us+=period;interval_running=1;interval_count++;memory[0xfffe3]&=~4;
     event("native_interval_interrupt",0x38,interval_count);board_interrupt(0x38);}

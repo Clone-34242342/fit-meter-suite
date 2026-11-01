@@ -69,8 +69,8 @@ def render(eye):
  draw('mario_mustache_cap_on_dl',skin,tex(0x2890))
  draw('mario_m_logo_dl',red,logo)
  return Image.fromarray(canvas.clip(0,255).astype('uint8')).convert('L')
-expressions=['open / closed mouth','half blink / closed mouth','happy closed / closed mouth','happy closed / O mouth','open / O mouth','open happy / wide mouth','flat closed / closed mouth','flat closed / O mouth']
-for i,eye in enumerate([0x3090,0x3890,0x4090,0x4090,0x3090,0x3090,0x4090,0x4090]):
+expressions=['open / closed mouth','fully closed blink / closed mouth','happy closed / closed mouth','happy closed / O mouth','open / O mouth','open happy / wide mouth','flat closed / closed mouth','flat closed / O mouth']
+for i,eye in enumerate([0x3090,0x4090,0x4090,0x4090,0x3090,0x3090,0x4090,0x4090]):
  im=render(eye);im.save(OUT/f'render-{i}.png')
  # Native-scale mouth and happy eyelid poses use the captured bank order.
  # Mouth is below the mustache; the same face alignment is used in every bank.
@@ -78,9 +78,9 @@ for i,eye in enumerate([0x3090,0x3890,0x4090,0x4090,0x3090,0x3090,0x4090,0x4090]
  def box(x0,y0,x1,y1):return tuple(v*(N/40) for v in (x0,y0,x1,y1))
  # Keep the M readable at native LCD resolution, using the game's hat badge.
  draw.ellipse(box(15.5,5.0,24.5,13.5),fill=245)
- for yy,row in enumerate(['1000001','1100011','1010101','1001001','1000001','1000001']):
-  for xx,pixel in enumerate(row):
-   if pixel=='1':draw.rectangle(box(17+xx,6+yy,18+xx,7+yy),fill=15)
+ # Sloping outer stems and a low central notch match the supplied Mario badge.
+ badge_m=[(16.2,11.7),(18.1,6.6),(19.3,6.6),(20.0,8.0),(20.7,6.6),(21.9,6.6),(23.8,11.7),(22.0,11.7),(21.0,8.9),(20.5,10.2),(19.5,10.2),(19.0,8.9),(18.0,11.7)]
+ draw.polygon([(x*N/40,y*N/40) for x,y in badge_m],fill=15)
  if i in (3,4,5,7):
   draw.ellipse(box(17.8 if i!=5 else 16.8,33.0,22.2 if i!=5 else 23.2,37.0),fill=15)
   if i==5:draw.rectangle(box(18,33.2,22,34),fill=230)

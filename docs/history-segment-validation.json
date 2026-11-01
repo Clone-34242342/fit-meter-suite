@@ -1,0 +1,28 @@
+{
+  "date": "2026-10-31",
+  "bug": "Repeated FD metadata markers made Wii U stop before older Mario play sessions",
+  "fix": "Use complete original save routine 6ADF instead of three direct 6616 header writes",
+  "reproduction": {
+    "sessions": 3,
+    "minute_samples_per_stream": 24,
+    "old_game_dispatcher_sessions_reached": 1,
+    "fixed_game_dispatcher_sessions_reached": 3,
+    "streams": [
+      "MET",
+      "altitude",
+      "tags"
+    ]
+  },
+  "regression": {
+    "sessions": 2,
+    "original_PPC_dispatchers": true,
+    "sample_payloads_preserved": true,
+    "valid_segment_dates": true
+  },
+  "limitations": [
+    "Original per-minute game writes and graph renderer are not executed by the dispatcher probe",
+    "Existing damaged history is not automatically repaired",
+    "Real Wii U post-fix graph confirmation remains pending"
+  ],
+  "private_capture_bundled": false
+}

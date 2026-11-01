@@ -14,9 +14,9 @@ def repair_temperature_units(image):
     data=image.read_bytes()
     if len(data)!=65536:
         raise ValueError('Virtual meter EEPROM must be 64 KiB')
-    # Record 28 contains the starter's original game-provided degree-C artwork.
-    celsius_art_sha256='60544077c7a76709d53baaa4a0bc1334d677c804e4aca85bf2ad18b5826b76bf'
-    if hashlib.sha256(data[0x1604:0x1664]).hexdigest()!=celsius_art_sha256 or data[0x7f68]!=0:
+    # Record 2A contains the starter's original game-provided degree-C artwork.
+    celsius_art_sha256='492a4718b3af701e8a62caae1f091d416d3e00d436dd1ad4e6523650a3a69993'
+    if hashlib.sha256(data[0x167c:0x16b8]).hexdigest()!=celsius_art_sha256 or data[0x7f68]!=0:
         return None
     backup=image.parent/'snapshots'/('before-temperature-units-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.eeprom.bin')
     backup.parent.mkdir(parents=True,exist_ok=True)

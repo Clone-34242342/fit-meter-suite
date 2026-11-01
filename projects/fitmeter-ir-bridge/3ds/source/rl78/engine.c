@@ -173,6 +173,7 @@ static int debugger_command(void){
 static void normal_call(unsigned address,unsigned ax){
  set_reg(RL78_Reg_AX,ax);unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-4)&65535);mem_put_psi(0xf0000|((sp-4)&65535),NORMAL_RETURN_PC);pc=address;
 }
+#include "boot_restore.h"
 static int hardware_hook(void){
  if(board_ui && pc==0x887e)printf("{\"event\":\"native_altitude_display\",\"value\":%d,\"virtual_ms\":%llu}\n",(int16_t)mem_get_hi((0xf0000|get_reg(RL78_Reg_HL))+6),virtual_ms);
  if(board_ui && pc==0x1578)printf("{\"event\":\"native_altitude_initial\",\"value\":%ld,\"virtual_ms\":%llu}\n",(long)(int32_t)((unsigned)get_reg(RL78_Reg_BC)|((unsigned)get_reg(RL78_Reg_DE)<<16)),virtual_ms);
@@ -255,9 +256,30 @@ static int hardware_hook(void){
    unsigned sp=get_reg(RL78_Reg_SP);set_reg(RL78_Reg_SP,(sp-2)&65535);mem_put_hi(0xf0000|((sp-2)&65535),0xf492);normal_call(0x3f57,0x97);normal_phase=1;
   }else if(normal_phase==1){set_reg(RL78_Reg_SP,(get_reg(RL78_Reg_SP)+2)&65535);if(have_imported_steps)mem_put_si(0xf0000|mem_get_hi(0xffce0),imported_steps);last_step_total=mem_get_si(0xf0000|mem_get_hi(0xffce0));
    event("normal_meter_ready",pc,memory[0xff492]);
-   if(clock_enabled){memory[0xffe96]=0;for(unsigned i=0;i<5;i++)memory[0xffe97+i]=clock_initial[i];normal_phase=10;normal_call(0x6a99,0);}
+   if(clock_enabled){boot_clock();boot_clock_record();}
    else{normal_phase=19;normal_call(0x8403,0);}}
-  else if(normal_phase==10){
+  else if(normal_phase==34){set_reg(RL78_Reg_SP,(get_reg(RL78_Reg_SP)+4)&65535);boot_history_read(1,30);return 1;}
+  else if(normal_phase==30){boot_saved_calories=boot_history_value();boot_history_read(3,31);return 1;}
+  else if(normal_phase==31){
+   boot_saved_steps=boot_history_value();
+   unsigned today=(2000+clock_initial[0])*10000+clock_initial[1]*100+clock_initial[2];
+   unsigned step_day=restore_date(0xd44a,120,2),cal_day=restore_date(0xac72,120,2);
+   if(step_day!=today || boot_saved_steps>65529)boot_saved_steps=0;
+   if(cal_day!=today || boot_saved_calories>=0xfffc)boot_saved_calories=0;
+   if(!have_imported_steps)mem_put_si(0xf0000|mem_get_hi(0xffce0),boot_saved_steps);
+   mem_put_si(0xf0000|mem_get_hi(0xffcea),boot_saved_calories);
+   /* B58D derives the visible counter from this daily net-energy Q10 sum.
+    * Restoring only the counter loses prior calories at the next minute. */
+   mem_put_si((0xf0000|mem_get_hi(0xffcde))+20,boot_saved_calories*1024u);
+   boot_restore_valid=step_day || cal_day || restore_date(0x8512,10080,1) || restore_date(0xd4c2,10080,1);
+   if(boot_restore_valid){normal_phase=32;normal_call(0x3ff5,0);return 1;}
+   normal_phase=32;
+  }
+  else if(normal_phase==32){normal_phase=33;normal_call(0x4a0d,0);return 1;}
+  else if(normal_phase==33){
+   printf("{\"event\":\"eeprom_startup_restore\",\"steps\":%lu,\"calories\":%lu,\"calorie_accumulator_q10\":%lu,\"met_cursor\":%u,\"alt_cursor\":%u,\"daily_cursor\":%u,\"source\":\"native EEPROM history\"}\n",mem_get_si(0xf0000|mem_get_hi(0xffce0)),mem_get_si(0xf0000|mem_get_hi(0xffcea)),mem_get_si((0xf0000|mem_get_hi(0xffcde))+20),mem_get_hi(0xff742),mem_get_hi(0xff73e),mem_get_hi(0xff74c));
+   last_step_total=mem_get_si(0xf0000|mem_get_hi(0xffce0));
+
    unsigned context=0xf0000|mem_get_hi(0xffcde),ticks=clock_initial[5]*64/3;
    mem_put_hi(context+304,ticks%256);memory[context+325]=ticks/256;
    normal_phase=19;normal_call(0x8403,0);

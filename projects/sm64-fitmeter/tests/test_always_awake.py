@@ -35,6 +35,6 @@ class AwakeTests(unittest.TestCase):
        self.assertGreater(len(frames),1,'Native LCD and portrait stopped advancing')
        self.assertTrue(f.lcd.enabled)
       else:
-       self.assertFalse(f.lcd.enabled);self.assertIn(f.ui_mode,(17,18))
+       self.assertFalse(f.lcd.enabled);self.assertIn(f.ui_mode,(17,18));self.assertFalse(any(f.last_pixels))
      finally:f.close()
 if __name__=='__main__':unittest.main()

@@ -27,7 +27,7 @@ def main():
     p.add_argument('--board-ui',action='store_true')
     p.add_argument('--stream-events',action='store_true')
     p.add_argument('--debug-page',choices=['sensor','factory'],default='sensor')
-    p.add_argument('--mode',choices=['handshake','handshake-probe','debug','identity','pairing','steps','wipe','registration','setup','recorded-setup','sync','import','activity'],default='debug')
+    p.add_argument('--mode',choices=['handshake','handshake-probe','debug','identity','pairing','steps','wipe','registration','setup','recorded-setup','sync','import','activity','calories','altitude','tags','sync-dump'],default='debug')
     p.add_argument('--registration-manifest',type=Path)
     p.add_argument('--import-manifest',type=Path)
     p.add_argument('--eeprom-in',type=Path)
@@ -44,7 +44,7 @@ def main():
             from uart_model import ProductionUART
             wire=ProductionUART(ROOT.parent/'fitmeter-ir-bridge/3ds/source/ir_uart.c',td)
         libpath=Path(os.environ['FITMETER_PROTOCOL_LIBRARY']) if os.environ.get('FITMETER_PROTOCOL_LIBRARY') else Path(td)/'protocol.so'
-        if not os.environ.get('FITMETER_PROTOCOL_LIBRARY'):subprocess.run(['cc','-shared','-fPIC','-O2',str(a.protocol_source.resolve()),'-o',str(libpath)],check=True)
+        if not os.environ.get('FITMETER_PROTOCOL_LIBRARY'):subprocess.run(['cc','-shared','-fPIC','-O2',str(a.protocol_source.resolve()),str(ROOT.parent/'fitmeter-ir-bridge/3ds/source/sync_dump.c'),'-o',str(libpath)],check=True)
         lib=C.CDLL(str(libpath));lib.fm_decode.argtypes=[C.POINTER(C.c_uint8),C.c_size_t,C.POINTER(Frame)];lib.fm_decode.restype=C.c_int
         lib.fm_connect_target.argtypes=[C.POINTER(Session),C.c_uint8];lib.fm_connect_target.restype=C.c_int
         lib.fm_write_raw.argtypes=[C.POINTER(Session),C.c_uint8,C.c_uint16,C.POINTER(C.c_uint8),C.c_size_t];lib.fm_write_raw.restype=C.c_int
@@ -54,7 +54,13 @@ def main():
             emulator_args.remove('--instructions');emulator_args+=['--debugger','--max-steps','1000000000000' if a.board_ui else '100000000']
         if a.mode in ('wipe','registration','setup','recorded-setup'):
             emulator_args.remove('--instructions');emulator_args+=['--finish-session','--max-steps','50000000' if a.mode in ('setup','recorded-setup') else '3000000']
-        if a.mode in ('import','activity'):emulator_args+=['--max-steps','3000000']
+        if a.mode in ('import','activity','altitude','tags'):emulator_args+=['--max-steps','3000000']
+        if a.mode=='import' and a.eeprom_in:
+            flag=a.eeprom_in.read_bytes()[0xfc53]
+            emulator_args+=['--write',f'ff7f4:{0 if flag==0 else 255:x}'] # Post-boot D5 portrait selector, as loaded by native 54D6.
+        if a.mode=='sync-dump':
+            if '--instructions' in emulator_args:emulator_args.remove('--instructions')
+            emulator_args+=['--max-steps','10000000']
         if a.mode in ('setup','recorded-setup','sync','import'):
             trace_index=emulator_args.index('--trace');del emulator_args[trace_index:trace_index+2]
         if a.eeprom_in:emulator_args+=['--eeprom-in',str(a.eeprom_in.resolve())]
@@ -166,6 +172,18 @@ def main():
                     if not result and operations[-1]['hex']!=clock_payload.hex():raise RuntimeError('Clock readback mismatch')
                 elif a.mode=='steps':result=read(6,64,64)
                 elif a.mode=='activity':result=read(2,10080,10080)
+                elif a.mode=='altitude':result=read(3,10080,10080)
+                elif a.mode=='tags':result=read(4,10080,10080)
+                elif a.mode=='calories':result=read(5,64,64)
+                elif a.mode=='sync-dump':
+                    class SyncRecord(C.Structure):
+                        _fields_=[('command',C.c_uint8),('argument',C.c_uint16),('size',C.c_uint32),('offset',C.c_uint32),('result',C.c_int)]
+                    class SyncDump(C.Structure):
+                        _fields_=[('records',SyncRecord*7),('data',C.c_uint8*30495),('complete',C.c_int),('close_result',C.c_int)]
+                    dump=SyncDump();lib.fm_sync_collect.argtypes=[C.POINTER(Session),C.POINTER(SyncDump),C.c_void_p];lib.fm_sync_collect.restype=C.c_int
+                    result=lib.fm_sync_collect(C.byref(session),C.byref(dump),None)
+                    for record in dump.records:
+                        operations.append({'operation':'read','cmd':record.command,'arg':record.argument,'result':record.result,'hex':bytes(dump.data[record.offset:record.offset+record.size]).hex()})
                 elif a.mode=='wipe':result=write(0xf0,b'\x00')
                 elif a.mode=='recorded-setup':
                     from recorded_registration import load_profile

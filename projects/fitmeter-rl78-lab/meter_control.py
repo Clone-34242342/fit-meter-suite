@@ -89,8 +89,10 @@ def main():
         if identity!=expected:raise RuntimeError('Independent identity readback did not match')
         display_assets=False
         if identity!='ff'*9:
-            from game_assets import verify_assets
-            verification=verify_assets(stage,a.output/'asset-readback.json');display_assets=registration_verification['passed'] if registration else verification['passed']
+            if registration:display_assets=registration_verification['passed']
+            else:
+                from game_assets import verify_assets
+                verification=verify_assets(stage,a.output/'asset-readback.json');display_assets=verification['passed']
             if a.operation=='pair' and not display_assets:raise RuntimeError('Game asset readback verification failed')
         if a.operation=='reset':
             data=stage.read_bytes()
@@ -124,7 +126,7 @@ def main():
             emit('clock_synced',meter_time=clock.isoformat(),readback_verified=True)
         profile_path=a.image.with_suffix('.profile.json')
         profile=json.loads(profile_path.read_text()) if profile_path.exists() else {}
-        if profile.get('custom_portrait') and identity!='ff'*9:
+        if profile.get('custom_portrait') and identity!='ff'*9 and not registration:
             display_assets=all(c['passed'] for c in verification['checks'] if not c['label'].startswith('Mii'))
         report={'custom_portrait':bool(profile.get('custom_portrait')),'event':'control_complete','operation':a.operation,'identity':identity,'registration_identity_verified':identity!='ff'*9 and identity[-2:]=='00','registration_profile':profile.get('registration_profile'),'display_assets_initialized':display_assets,'mii_profile':profile.get('registration_profile','Custom portrait') if profile.get('custom_portrait') else 'Game-provided sample Mii','full_game_initialization_complete':False,'physical_hardware_used':False,'passed':True,'image_sha256':hashlib.sha256(a.image.read_bytes()).hexdigest()}
         (a.output/'control-report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report),flush=True)

@@ -1,0 +1,28 @@
+{
+  "bridge_version": "1.74",
+  "pc_build_id": "87ea7f7960488ef4",
+  "bridge_regression_tests_passed": 50,
+  "additional_remote_import_branches_passed": true,
+  "archive_crc_and_partial_capture_guards_passed": true,
+  "native_sync_roundtrip_commands": [
+    0,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "clock_is_external_rtc": true,
+  "pc_ui_render_verified": true,
+  "five_research_buttons_visible": true,
+  "three_linux_appimage_selftests_passed": true,
+  "3ds_installed_and_reconnected": true,
+  "canonical_sd_application_crc_verified": true,
+  "prior_3ds_saves_backed_up": true,
+  "physical_meter_capture_started_by_agent": false,
+  "physical_capture_success_verified": true,
+  "physical_native_records_complete": 7,
+  "physical_trace_dropped_bytes": 0,
+  "physical_data_native_roundtrip_verified": true,
+  "physical_data_eeprom_cold_boot_verified": true
+}

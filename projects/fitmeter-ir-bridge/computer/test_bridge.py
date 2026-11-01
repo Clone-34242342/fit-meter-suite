@@ -15,6 +15,15 @@ class Tests(unittest.TestCase):
         for request in ({'op':'emulator_source','source':'unknown'},{'op':'emulator_source','steps':-1},{'op':'game_save_begin','size':0}):
             with self.assertRaises(ValueError):encode_request(request)
 
+    def test_readonly_meter_sync_dump_api(self):
+        self.assertEqual(encode_request({'op':'meter_sync'}),(48,struct.pack('!I',60000)))
+        self.assertEqual(encode_request({'op':'dump_list','after':12}),(49,struct.pack('!I',12)))
+        self.assertEqual(encode_request({'op':'dump_read','dump_id':3,'offset':4096}),(50,struct.pack('!II',3,4096)))
+        for req in ({'op':'meter_sync','timeout_ms':0},{'op':'dump_list','after':1000000},{'op':'dump_read','dump_id':0},{'op':'dump_read','dump_id':1,'offset':300000}):
+            with self.assertRaises(ValueError):encode_request(req)
+        complete=decode_plan(struct.pack('!BBHII',15,0,0,12,0));self.assertTrue(complete['ok']);self.assertEqual(complete['stage'],'meter_sync_dump_complete')
+        self.assertFalse(decode_plan(struct.pack('!BBHII',16,0,0,12,0))['ok'])
+
     def test_limits(self):
         self.assertEqual(encode_request({'op':'tx','hex':'a500'}),(2,b'\xa5\0'))
         self.assertEqual(encode_request({'op':'txrx','hex':'ff','timeout_ms':2,'max_bytes':3,'idle_ms':4}),(4,struct.pack('!III',2,3,4)+b'\xff'))

@@ -23,7 +23,31 @@ personal data referred to by them are not bundled.
 - [fit meter region](research/fit_meter_region.md)
 - [sm64 fit meter](research/sm64_fit_meter.md)
 
+## Current findings and learning guide
+
+- [Offline PC Ball: controls, original rules and math](../projects/fitmeter-rl78-lab/BALL.md)
+
+The documents explain verified firmware behavior, emulator shortcuts and open
+questions. This is a reverse-engineering notebook, not a claim that every device
+behavior has been decoded. Dated notes can describe earlier states.
+
+- [Custom RAM Hello World and code-loading investigation](code-loading/README.md)
+- [Native activity, METs, calories and history-marker fixes](../projects/sm64-fitmeter/ACTIVITY_HISTORY.md)
+- [Altitude history and pressure readback](../projects/sm64-fitmeter/ALTITUDE_HISTORY.md)
+- [Save locations and manual PC/3DS transfers](../projects/sm64-fitmeter/SAVES.md)
+- [Transport retransmission fix](../projects/fitmeter-ir-bridge/RETRANSMISSION.md)
+- [Packet progress and retry handling](../projects/fitmeter-ir-bridge/PACKET_PROGRESS.md)
+- [Atomic save replacement](../projects/fitmeter-ir-bridge/SAVE_REPLACEMENT.md)
+- [Physical-meter data collection and explicit imports](../projects/fitmeter-ir-bridge/SYNC_DUMP.md)
+- [Native cold-start restore](../projects/fitmeter-ir-bridge/COLD_START_RESTORE.md)
+
+Source and explanatory notes are public. Firmware/game ROMs, personal saves,
+private raw captures, local toolchains and caches are excluded from this GitHub
+backup. Native tests requiring those inputs explain how to supply them locally.
+
 ## Detailed project notes
+
+- [Native EEPROM cold-start restore (1.73)](../projects/fitmeter-ir-bridge/COLD_START_RESTORE.md)
 
 - [fitmeter-ir-bridge: CLOCK_TIMING](../projects/fitmeter-ir-bridge/CLOCK_TIMING.md)
 - [fitmeter-ir-bridge: DIRECT_UART](../projects/fitmeter-ir-bridge/DIRECT_UART.md)
@@ -50,3 +74,8 @@ personal data referred to by them are not bundled.
 - [sm64-fitmeter: README](../projects/sm64-fitmeter/README.md)
 
 - [Extracted firmware UI/debug strings](research/fit_meter_fw_strings.txt)
+
+- [Mario altitude persistence](../projects/sm64-fitmeter/ALTITUDE_HISTORY.md)
+- [Mario activity, METs and distance persistence](../projects/sm64-fitmeter/ACTIVITY_HISTORY.md)
+
+- [Read-only meter sync dumps and explicit imports](../projects/fitmeter-ir-bridge/SYNC_DUMP.md)

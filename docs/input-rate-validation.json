@@ -1,0 +1,37 @@
+{
+  "build_id": "2a8b3a176a976b91",
+  "companion_input_poll_target_hz": 60,
+  "native_gpio_poll_ms": 46.875,
+  "digital_controller_adapter_enabled_for_mario": true,
+  "standalone_physical_contact_mode_unchanged": true,
+  "maximum_queued_edges": 4,
+  "minimum_edge_dwell_ms": 47,
+  "native_event_chatter_suppression_bypassed_for_new_digital_edges": true,
+  "center_hold_timer_verified": true,
+  "center_connect_hold_before_ms": 1584,
+  "center_connect_hold_after_ms": 1537,
+  "actual_game_rapid_press_test": {
+    "presses": 12,
+    "received_edges": 24,
+    "applied_edges": 24,
+    "native_menu_changes": 12,
+    "before_last_edge_delay_ms": 808,
+    "after_max_edge_queue_delay_ms": 0,
+    "native_menu_transition_latency_ms": [
+      5,
+      46
+    ]
+  },
+  "button_tests_passed": 6,
+  "controller_L_toggle_and_dpad_tests_passed": true,
+  "three_appimage_selftests_passed": true,
+  "controls": {
+    "focus": "L or click display",
+    "left": "D-pad Left",
+    "middle": "D-pad Down",
+    "right": "D-pad Right",
+    "shoulders_are_meter_side_buttons": false
+  },
+  "prior_save_checkpointed_and_backed_up": true,
+  "launched_pid": 145672
+}

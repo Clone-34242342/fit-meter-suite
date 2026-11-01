@@ -15,7 +15,19 @@ exposed on the LAN by its bind setting. Do not expose it to the internet or use
 it on an untrusted network. No authentication retrofit was made for this release,
 as requested. Installing/running this software means accepting this limitation.
 
-## Latest release: 1.67 HOME suspension hardening
+## Latest build: 1.72 repeated save-send fix
+
+Uploaded saves now replace existing SD files with verification, a `.previous` backup and rollback on failure. This fixes sends that worked once and then failed at `firmware_commit`. See [SD replacement diagnosis and tests](SAVE_REPLACEMENT.md). Retry handling and manual-only step imports from 1.71 remain included.
+
+## Previous build: 1.71 queued-retry progress correction
+
+Retries already queued before a data reply are treated as answered by that reply; fresh retries still resend cached data. See [recording evidence, changes and offline tests](PACKET_PROGRESS.md). Press **R** or tap **Import 3DS steps** for manual-only system step imports; Mario saves reject those imports. Physical Wii U verification is pending.
+
+## Previous build: 1.70 cached retries and manual step import
+
+Press **R** or tap **Import 3DS steps** while emulating to import system steps once. Automatic imports are disabled; Mario saves reject system imports. F5 data retries resend the exact cached frame. See [implementation and offline validation](RETRANSMISSION.md). Physical sync verification is pending.
+
+## Historical release: 1.67 HOME suspension hardening
 
 Installed on 3DS. See [HOME_SUSPEND.md](HOME_SUSPEND.md) for the HOME Menu panic evidence, save/stop handling and pending hardware roundtrip check. Hourly steps/activity estimates from 1.66 remain included.
 
@@ -216,3 +228,5 @@ Press **D-pad Down** to arm a 30-minute console shutdown timer; pressing Down ag
 ## Offline RL78 firmware execution
 
 The [RL78 execution audit](diagnostics/RL78_EXECUTION_AUDIT.md) supersedes the earlier assumption that a fresh peer connection can accept an immediate FF write request. The separate computer-side firmware lab executes the original connection and diagnostic instructions, with explicit hardware substitutions and reproducible traces. It makes no IR transmissions. Conditional entry into the live-sensor routine is reproduced, but remote reachability of its internal prerequisites remains unresolved.
+
+Read-only physical meter capture, analysis and explicit PC/3DS imports: [SYNC_DUMP.md](SYNC_DUMP.md). Bridge 1.74 uses L for standalone SD capture.

@@ -21,3 +21,6 @@ projects/sm64-fitmeter/assets/initial-*
 projects/sm64-fitmeter/runtime/
 
 !projects/sm64-fitmeter/assets/initial-meter.eeprom.bin
+
+# Generated native lab executable; source and build recipe are tracked.
+projects/fitmeter-rl78-lab/fitmeter-lab

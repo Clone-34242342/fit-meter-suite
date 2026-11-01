@@ -1,0 +1,62 @@
+{
+  "bridge_version": "1.75",
+  "pc_build_id": "9b73fc5b8b3be907",
+  "physical_capture_complete": true,
+  "captured_commands": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "physical_trace_loss": false,
+  "personal_raw_capture_bundled": false,
+  "fixes": [
+    "instantaneous game effort enters original native calorie arithmetic",
+    "native minute effort snapshot shared by MET writer and activity classifier",
+    "restore daily Q10 calorie accumulator on PC and 3DS",
+    "identity import preserves record 97 and writes identity trailer to record 98"
+  ],
+  "mario_native_activity_tests": {
+    "tests": 4,
+    "passed": true,
+    "categories_verified": [
+      "resting",
+      "light_activity",
+      "walking",
+      "running",
+      "ascending",
+      "descending"
+    ],
+    "saved_steps_and_calories_read_with_original_protocol": true,
+    "cold_boot_and_resume_retains_calories": true
+  },
+  "pressure_readback": {
+    "small_and_large_changes": true,
+    "large_delta_metres": 1949,
+    "every_sample_matches_native_writer": true,
+    "fresh_protocol_reads_per_phase": 2
+  },
+  "graph_mapping_tests": 3,
+  "collector_archive_import_tests": 5,
+  "pc_integration_tests": 5,
+  "new_wii_u_hardware_sync_verified": false,
+  "user_live_history_rewritten": false,
+  "game_met_values_are_estimates": true,
+  "three_ds_engine_cold_start_tests": {
+    "passed": true,
+    "tests": 3,
+    "same_day_reboots": 7,
+    "next_day_resets_total_and_keeps_prior_steps": true,
+    "empty_save_does_not_restore_sentinels": true,
+    "calorie_accumulator_verified": true,
+    "physical_capture_history_preserved_as_native_segments": true
+  },
+  "three_appimage_selftests_passed": true,
+  "pc_shortcuts_installed": true,
+  "three_ds_175_installed_and_reconnected": true,
+  "installed_sd_application_crc_verified": true,
+  "both_three_ds_saves_backed_up": true
+}

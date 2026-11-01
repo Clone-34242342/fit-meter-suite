@@ -13,9 +13,11 @@ def main():
    f=a.state_dir/name
    if f.exists():shutil.copy2(f,folder/name)
   print(folder);return
+ from handoff import prepare_local_play
  lock=(a.state_dir/'launcher.lock').open('w')
  try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except BlockingIOError:raise SystemExit('Super Mario 64 Fit Meter is already running.')
+ print(prepare_local_play(a.state_dir)['message'],flush=True)
  save=a.state_dir/'sm64';save.mkdir(exist_ok=True);rom=save/'baserom.us.z64'
  if not rom.exists():rom.symlink_to(ROM)
  env={**os.environ,'FM_STATE_DIR':str(a.state_dir),'FM_PORT':str(a.port)}

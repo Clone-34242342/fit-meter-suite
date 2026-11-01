@@ -1,0 +1,13 @@
+{
+  "mario_tests": 23,
+  "curated_source_missing_engine_skip": 1,
+  "handoff_fault_cases": 8,
+  "file_picker_cases": 3,
+  "little_mac_offline_private_profile": true,
+  "little_mac_requires_wii_fit_u_directory": false,
+  "gui_transfer_buttons_dispatch": true,
+  "native_menu_options_persist": true,
+  "mario_portrait_regions_changed": "M badge in all 8; eyes in blink bank 1 only",
+  "3ds_build": "1.69",
+  "physical_3ds_roundtrip_tested": false
+}

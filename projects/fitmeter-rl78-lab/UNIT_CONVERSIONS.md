@@ -50,7 +50,7 @@ not be mistaken for Celsius-to-Fahrenheit arithmetic.
 ## Mario starter save: confirmed unit-art mismatch
 
 The original generic Mario starter paired **Celsius unit artwork** in record
-`28` (EEPROM `1604..1663`) with Fahrenheit preference `9E=00`. The live game at
+`2A` (EEPROM `167C..16B7`) with Fahrenheit preference `9E=00`. The live game at
 Cool, Cool Mountain area 1 supplied **−102 tenths C**, while its LCD visibly
 showed **13.7°C**. The numeric result was Fahrenheit; the unit artwork was Celsius.
 This was a starter-save setup error, not evidence of a Fahrenheit arithmetic bug.

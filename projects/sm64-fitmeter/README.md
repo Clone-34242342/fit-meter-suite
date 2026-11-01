@@ -12,13 +12,13 @@ game normally to save and stop the companion. No physical device is modified.
   primary material texture slots are decoded explicitly. The original game's
   reflective material shaders are approximated with textured vertex shading.
 - Original ROM LCD output, 96×64 with four shades, appears as a 48×32 corner display
-  and on the model. Both use the same pixels. The Mario companion disables the normal LCD idle timeout, so native portraits
-  and readings keep updating. The standalone emulator retains normal sleep.
-  The HUD also retains complete frames across intermediate native redraws.
+  and on the model. Both use the same pixels. Sleep mode defaults to On and follows the native idle timeout; a sleeping
+  display is blank gray. Switch Sleep mode Off to keep readings and portraits
+  visible. The HUD retains complete frames across intermediate active redraws.
   Click the corner display or press controller **L** to toggle meter controls.
   While focused, D-pad **Left / Down / Right** operate its left / middle / right
-  buttons; keyboard arrows and F6/F7/F8 do the same. Hold Down or F7 to wake it.
-  Mario controls are suppressed while focused; R still changes the camera.
+  buttons; Keyboard arrows and F6/F7/F8 do the same. Hold Down or F7 to wake it.
+  Mario controls are suppressed while focused; R still changes the camera. Click the display or press L again to return to Mario.
 - **R** cycles Lakitu → Mario → Fit Meter → Lakitu. The new side camera follows
   the animated hip and keeps the meter upright. Mario bends his right elbow and
   rests an open hand above the meter in this view; normal animations resume on exit.
@@ -39,7 +39,7 @@ game normally to save and stop the companion. No physical device is modified.
   add steps. Airborne footstep calls are rejected. Counts persist across runs.
 - Walking/running classification uses animation footfalls and Mario's speed
   threshold of 24 units/tick. Pauses and a stopped game produce resting activity.
-  MET intensity is a model: walking 3.5, running 8.0, resting 1.0. These are not
+  MET intensity is a model: tiptoe/light 1.8, walking 3.5, running 8.0, resting 1.0. These are not
   measured human energy expenditure or a claim of canonical Mario physiology.
 - Height uses **100 SM64 units = 1 metre** plus a chosen course base elevation.
   Rainbow Ride starts at 1,500 m, Wing Mario Over the Rainbow at 2,000 m, and
@@ -153,3 +153,67 @@ Fit Meter firmware and the original US SM64 ROM. Existing saves are retained.
 
 **Casing color:** Pause → Options → Fit Meter → Casing color → White / Black.
 The change applies immediately and persists in `appearance.txt` beside the meter save.
+
+## Save files, transfers and 3DS ROM
+
+See [SAVES.md](SAVES.md) for the PC and SD-card paths, Send/Retrieve buttons,
+backup behavior, and the exact `Fit Meter (World).bin` firmware placement.
+
+**Sleep mode:** On / Off, default **On**. **Update timing:** Accurate / Fast,
+default **Accurate**. Both apply live; [timing and graph details](ALWAYS_ON.md).
+The saved portrait is checked at every Mario launch and restored to Mario’s
+expression frames if Wii U synchronization replaced its artwork.
+
+Altitude save format and the Fast timing baseline fix are documented in [ALTITUDE_HISTORY.md](ALTITUDE_HISTORY.md).
+
+Native activity-tag/MET persistence, intensity estimates and distance behavior: [ACTIVITY_HISTORY.md](ACTIVITY_HISTORY.md).
+
+### Manual 3DS transfers in the game
+
+Open **Pause → Options → Fit Meter → 3DS save transfer**. Keep Fit Meter Bridge
+running on the 3DS. Choose **Send PC meter save to 3DS** or **Receive 3DS meter
+save on PC**. Each action replaces the destination copy and keeps a backup. The
+menu reports completion or the connection error. No save transfers run on startup,
+shutdown, opening the menu, or reconnecting the 3DS.
+
+The companion checkpoints and stops the local firmware before moving the save,
+then restarts it from the committed EEPROM. Receiving loads the received native
+step total directly, even when it is lower than the previous PC total. Steps,
+calories, activity/elevation records and registration travel together in the save;
+this does not import the separate normal 3DS Activity Log save.
+
+Mario portraits are refreshed at startup and after a manual receive. The firmware
+has two portrait sets: records 00–07 and 7F–86. Command 83 writes the inactive set;
+record D5 at FC53 selects the displayed set. The old implementation verified the
+first set without activating it. The corrected path writes the inactive set with
+native command 83, activates it with the original native record writer, and checks
+that all unrelated save bytes are unchanged. Both bank directions are tested
+against actual native LCD pixels, using the eight Mario PNG expressions as the
+source of truth. Portrait activation does not replace the Mii identity metadata.
+
+### Meter input timing
+
+Click the display or press **L** to toggle meter controls. **D-pad Left / Down /
+Right** operate the left / center / right buttons. L and R are not mapped to the
+meter's side buttons. Keyboard arrows and F6/F7/F8 remain available.
+
+The companion checks input at 60 Hz. Mario enables an explicit **digital button
+adapter**; it seeds the mechanical-contact history so native routine 1203 accepts
+a fresh controller edge on its next GPIO poll. It also clears F119's five-poll
+(~234 ms) event suppression on a new edge. SDL input is already debounced, so
+applying those physical-contact filters again caused delayed or ignored taps.
+
+The native event dispatcher, UI, center hold/repeat timer F11A, RTC, pressure,
+activity history and CPU speed remain unchanged. Digital mode is opt-in for
+Mario; the stand-alone hardware model defaults to its original contact handling.
+A 47 ms minimum edge dwell crosses one native GPIO poll. Very overloaded input
+coalesces stale pending edges instead of building an ever-growing replay backlog.
+Loss of focus clears queued input. A fractional tick remainder keeps the faster
+host loop from changing firmware time.
+
+Actual game tests with automated keyboard input captured all 24 edges of twelve
+rapid presses and all twelve native menu changes. Before this change the last
+edge lagged by 808 ms; after it, queue delay was zero and the native menu changed
+5–46 ms after each received press in that run. These are local test measurements,
+not a latency guarantee for every controller or computer. Native center-hold tests
+still entered Connecting after the same hold timer, within one GPIO-poll interval.

@@ -13,6 +13,8 @@ typedef void (*EmuSession)(int);
 const char *emu_runtime_eeprom_path(void);
 int emu_runtime_set_game_profile(unsigned enabled,uint32_t steps,uint32_t pressure_pa,int temperature_tenths_c);
 int emu_runtime_game_profile(void);
+int emu_runtime_request_step_import(void);
+void emu_runtime_import_message(char *,size_t);
 int emu_runtime_start(EmuTransmit,EmuReceive,EmuSession);
 void emu_runtime_stop(void);
 void emu_runtime_exit(void);

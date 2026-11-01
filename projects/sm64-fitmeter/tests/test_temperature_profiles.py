@@ -38,6 +38,6 @@ class TemperatureTests(unittest.TestCase):
    self.assertIsNone(repair_temperature_units(p))
  def test_custom_unit_artwork_is_not_relabelled(self):
   with tempfile.TemporaryDirectory() as td:
-   p=Path(td)/'meter.bin';data=bytearray((ROOT/'assets/initial-meter.eeprom.bin').read_bytes());data[0x7f68]=0;data[0x1604]^=1;p.write_bytes(data)
+   p=Path(td)/'meter.bin';data=bytearray((ROOT/'assets/initial-meter.eeprom.bin').read_bytes());data[0x7f68]=0;data[0x167c]^=1;p.write_bytes(data)
    self.assertIsNone(repair_temperature_units(p));self.assertEqual(p.read_bytes(),bytes(data))
 if __name__=='__main__':unittest.main()

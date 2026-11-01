@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from PyQt5.QtCore import Qt,QEvent,QProcess,QTimer,QElapsedTimer
 from PyQt5.QtGui import QFont,QImage,QPixmap
-from PyQt5.QtWidgets import QApplication,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QPlainTextEdit,QGroupBox,QGridLayout,QCheckBox,QComboBox,QFileDialog
+from PyQt5.QtWidgets import QApplication,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QPlainTextEdit,QGroupBox,QGridLayout,QCheckBox,QComboBox,QFileDialog,QScrollArea,QLineEdit
 from peripherals import LCD
 from audio_output import Audio
 from replay import DEFAULT_FIRMWARE
@@ -14,15 +14,16 @@ ROOT=Path(__file__).resolve().parent
 class Window(QWidget):
     key_names={Qt.Key_Z:'left',Qt.Key_X:'center',Qt.Key_C:'right'}
     def __init__(self,snapshot=None,state_dir=None):
-        super().__init__();self.setWindowTitle('Fit Meter Firmware Emulator — Offline Lab');self.resize(1040,960)
+        super().__init__();self.setWindowTitle('Fit Meter Firmware Emulator — Offline Lab');self.resize(1160,960)
         self.state_dir=Path(state_dir) if state_dir else ROOT/'results/interactive-meter';self.state_dir.mkdir(parents=True,exist_ok=True);self.image_path=self.state_dir/'eeprom.bin'
         if not self.image_path.exists():self.image_path.write_bytes(bytes([255])*65536)
         self.closing=False;self.journal=logging.getLogger('fitmeter-window-'+str(id(self)));self.journal.setLevel(logging.INFO);self.journal.propagate=False
         self.journal_handler=RotatingFileHandler(self.state_dir/'emulator-events.jsonl',maxBytes=10000000,backupCount=2);self.journal.addHandler(self.journal_handler)
-        self.pending_action=None;self.control_result=None;self.preserve_log=False;self.native_sleep=True
-        self.snapshot=snapshot;self.saved_snapshot=False;self.buffer='';self.held=set();self.paused=False
+        self.payload_demo=False;self.device_buttons=[];self.pending_action=None;self.control_result=None;self.preserve_log=False;self.native_sleep=True
+        self.restart_after_sync_import=False;self.snapshot=snapshot;self.saved_snapshot=False;self.buffer='';self.held=set();self.paused=False
         outer=QVBoxLayout(self);outer.setContentsMargins(22,20,22,20);outer.setSpacing(14)
-        title=QLabel('Fit Meter firmware · live offline debugger');f=QFont();f.setPointSize(17);f.setBold(True);title.setFont(f);outer.addWidget(title)
+        title=QLabel("World's First Fit Meter emulator");f=QFont();f.setPointSize(17);f.setBold(True);title.setFont(f);outer.addWidget(title)
+        credits=QLabel('Designed and developed with ❤️ by little_mac');outer.addWidget(credits)
         self.status=QLabel('Starting the actual firmware and 3DS protocol core…');self.status.setWordWrap(True);outer.addWidget(self.status)
         split=QHBoxLayout();outer.addLayout(split,1)
         unit=QGroupBox('Device inputs and display');unit.setFixedWidth(340);unit.setStyleSheet('QLabel,QCheckBox,QComboBox,QFileDialog,QPushButton { font-size:13px; }');left=QVBoxLayout(unit);left.setSpacing(8)
@@ -43,17 +44,33 @@ class Window(QWidget):
         for name,key in [('left','Z'),('center','X'),('right','C')]:
             button=QPushButton(key+'\n'+name.title());button.setMinimumHeight(62);button.pressed.connect(lambda n=name:self.button(n,True));button.released.connect(lambda n=name:self.button(n,False));row.addWidget(button);self.buttons[name]=button
         left.addLayout(row);note=QLabel('Z = left   X = center   C = right\nHold X to wake the sleeping display.\nFactory: any button starts tests.\nZ+C, then release, acknowledges errors.\nSide order provisional; sensors synthetic.');note.setWordWrap(True);left.addWidget(note);left.addStretch();split.addWidget(unit)
-        right=QVBoxLayout();split.addLayout(right,1)
+        right_widget=QWidget();right=QVBoxLayout(right_widget);right_scroll=QScrollArea();right_scroll.setWidgetResizable(True);right_scroll.setFrameShape(0);right_scroll.setWidget(right_widget);split.addWidget(right_scroll,1)
+        self.mario_owner=QLabel();self.mario_owner.setWordWrap(True);right.addWidget(self.mario_owner)
+        handoff_row=QGridLayout()
+        self.mario_handoff_buttons={}
+        for i,(label,action) in enumerate([('Send Mario save to 3DS','send'),('Retrieve Mario save from 3DS','receive'),('Use 3DS Activity Log profile','system')]):
+            button=QPushButton(label);button.clicked.connect(lambda _=False,a=action:self.mario_handoff(a));handoff_row.addWidget(button,i//2,i%2);self.device_buttons.append(button);self.mario_handoff_buttons[action]=button
+        right.addLayout(handoff_row)
+        research=QGroupBox('Physical Fit Meter research');research_grid=QGridLayout(research)
+        self.sync_note=QLineEdit();self.sync_note.setPlaceholderText('Experiment note: e.g. walking, running, stairs; approximate times')
+        research_grid.addWidget(self.sync_note,0,0,1,2)
+        for i,(label,action) in enumerate([('Capture meter sync (read-only)','capture'),('Fetch SD sync dumps','fetch'),('Analyze a sync dump','analyze'),('Import dump → PC emulator','import-pc'),('Import dump → 3DS emulator','import-3ds')]):
+            b=QPushButton(label);b.clicked.connect(lambda _=False,a=action:self.sync_job(a));self.device_buttons.append(b);research_grid.addWidget(b,1+i//2,i%2)
+            if action=='import-3ds':b.setToolTip('Replaces the separate game-profile EEPROM on the 3DS after backing it up. The normal Activity Log save is kept.')
+            elif action=='import-pc':b.setToolTip('Imports available sync records into this offline emulator; backs up the existing save and keeps its portrait/profile resources.')
+        self.sync_last=QLabel('Capture keeps all exported streams; import is a separate action.');self.sync_last.setWordWrap(True);research_grid.addWidget(self.sync_last,4,0,1,2);right.addWidget(research)
+        self.refresh_mario_owner()
+        self.mario_owner_timer=QTimer(self);self.mario_owner_timer.timeout.connect(self.refresh_mario_owner);self.mario_owner_timer.start(2000)
         registers=QGroupBox('Actual CPU state');grid=QGridLayout(registers);self.regs={}
         for i,name in enumerate(['PC','AX','BC','DE','HL','SP','PSW','P2','P14','Instructions']):
             label=QLabel(name);value=QLabel('—');value.setFont(QFont('monospace',12));grid.addWidget(label,i//2,(i%2)*2);grid.addWidget(value,i//2,(i%2)*2+1);self.regs[name]=value
         right.addWidget(registers)
-        controls=QHBoxLayout();self.step_buttons=[]
-        for count in [1,100,1000]:
-            b=QPushButton('CPU +'+str(count));b.clicked.connect(lambda _=False,n=count:self.step(n));controls.addWidget(b);self.step_buttons.append(b)
-        self.speed=QComboBox();self.speed.addItem('¼× speed',0.25);self.speed.addItem('½× speed',0.5);self.speed.addItem('1× speed',1.0);self.speed.setCurrentIndex(2);self.speed.currentIndexChanged.connect(lambda _:self.reset_clock());controls.addWidget(self.speed)
-        self.run_button=QPushButton('Run');self.run_button.clicked.connect(self.toggle_run);controls.addWidget(self.run_button)
-        reset=QPushButton('Restart meter');reset.clicked.connect(self.restart);controls.addWidget(reset);right.addLayout(controls)
+        controls=QGridLayout();self.step_buttons=[]
+        for column,count in enumerate([1,100,1000]):
+            b=QPushButton('CPU +'+str(count));b.clicked.connect(lambda _=False,n=count:self.step(n));controls.addWidget(b,0,column);self.step_buttons.append(b)
+        self.speed=QComboBox();self.speed.addItem('¼× speed',0.25);self.speed.addItem('½× speed',0.5);self.speed.addItem('1× speed',1.0);self.speed.setCurrentIndex(2);self.speed.currentIndexChanged.connect(lambda _:self.reset_clock());controls.addWidget(self.speed,1,0)
+        self.run_button=QPushButton('Run');self.run_button.clicked.connect(self.toggle_run);controls.addWidget(self.run_button,1,1)
+        reset=QPushButton('Restart meter');reset.clicked.connect(self.restart);controls.addWidget(reset,1,2);right.addLayout(controls)
         target_row=QHBoxLayout();target_row.addWidget(QLabel('Control target:'));self.control_target=QComboBox();self.control_target.addItem('Virtual meter (offline)','virtual');self.control_target.addItem('Physical Fit Meter via 3DS','3ds');target_row.addWidget(self.control_target);right.addLayout(target_row)
         actions=QGridLayout();self.control_buttons=[]
         for i,(label,operation) in enumerate([('Register Little Mac','little-mac'),('Pair with fake Wii U','pair'),('Factory reset virtual meter','reset'),('Check registration','inspect'),('Sync clock with fake Wii U','sync'),('Save snapshot','snapshot'),('Restore latest snapshot','restore')]):
@@ -67,8 +84,14 @@ class Window(QWidget):
         for label,index in [('Virtual: new IR session → factory F1',1),('Virtual: new IR session → sensors F2',2)]:
             b=QPushButton(label);b.clicked.connect(lambda _=False,n=index:self.request_debug(n));debug_actions.addWidget(b);self.debug_buttons[index]=b;self.control_buttons.append(b)
         right.addLayout(debug_actions)
+        self.hello_button=QPushButton('Hello World — offline RAM code')
+        self.hello_button.setToolTip('Debugger-load original RL78 instructions into virtual RAM. This does not prove IR code loading. Restart meter to exit.')
+        self.hello_button.clicked.connect(self.hello_world);right.addWidget(self.hello_button)
+        self.ball_window=None
+        self.ball_button=QPushButton('Ball — offline PC game');self.ball_button.clicked.connect(self.open_ball);right.addWidget(self.ball_button)
+
         self.device_note=QLabel('3DS bridge: not checked · IR tests start only when clicked');self.device_note.setWordWrap(True);right.addWidget(self.device_note)
-        device_actions=QGridLayout();self.device_buttons=[]
+        device_actions=QGridLayout()
         for i,(label,operation) in enumerate([('Connect/check 3DS','status'),('3DS: read meter (30s)','identity'),('3DS: sensor debug (30s)','sensor_debug'),('3DS: fetch logs','logs'),('3DS: send/update app','update'),('3DS: stop music','music_off')]):
             b=QPushButton(label);b.clicked.connect(lambda _=False,op=operation:self.device_control(op));device_actions.addWidget(b,i//2,i%2);self.device_buttons.append(b)
         right.addLayout(device_actions)
@@ -82,7 +105,7 @@ class Window(QWidget):
         footer=QLabel('Original firmware executes locally. Byte-level IR and selected hardware boundaries are modeled; 3DS controls use the separate bridge when explicitly selected.');footer.setWordWrap(True);outer.addWidget(footer)
         self.process=QProcess(self);self.process.readyReadStandardOutput.connect(self.stdout);self.process.readyReadStandardError.connect(self.stderr);self.process.finished.connect(self.finished)
         self.mode.currentIndexChanged.connect(lambda _:self.restart())
-        self.job=QProcess(self);self.job.readyReadStandardOutput.connect(self.job_stdout);self.job.readyReadStandardError.connect(lambda:self.log.appendPlainText(bytes(self.job.readAllStandardError()).decode(errors='replace')));self.job.finished.connect(self.job_finished);self.job_buffer=''
+        self.job=QProcess(self);self.job.readyReadStandardOutput.connect(self.job_stdout);self.job.readyReadStandardError.connect(self.operation_stderr);self.job.finished.connect(self.job_finished);self.job_buffer=''
         self.device_job=QProcess(self);self.device_job.readyReadStandardOutput.connect(self.device_stdout);self.device_job.readyReadStandardError.connect(lambda:self.log.appendPlainText(bytes(self.device_job.readAllStandardError()).decode(errors='replace')));self.device_job.finished.connect(self.device_finished);self.device_buffer=''
         self.wall_clock=QElapsedTimer();self.wall_clock.start();self.clock_anchor=None;self.clock_base=0;self.tick_pending=False
         self.pacing_timer=QTimer(self);self.pacing_timer.setInterval(10);self.pacing_timer.timeout.connect(self.pump);self.pacing_timer.start()
@@ -92,12 +115,12 @@ class Window(QWidget):
         self.analysis_button.setEnabled(False)
         output=ROOT/'results'/('capture-analysis-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
         self.log.appendPlainText('Replaying saved receive bytes through the original firmware. Report: '+str(output/'report.json'))
-        self.analysis_job.start('/usr/bin/python3',[str(ROOT/'capture_lab.py'),'--replay-firmware','--output',str(output)])
+        self.analysis_job.start(sys.executable,[str(ROOT/'capture_lab.py'),'--replay-firmware','--output',str(output)])
     def start(self):
         if self.closing:return
         self.motion.blockSignals(True);self.motion.setCurrentIndex(0);self.motion.blockSignals(False);self.step_counter_ready=False;self.saved_step_total=0
         self.pose.blockSignals(True);self.pose.setCurrentIndex(0);self.pose.blockSignals(False)
-        self.buffer='';self.paused=False;self.ready=False;self.initial_render=False;self.sleeping=False;self.native_sleep=self.mode.currentData()=='normal';self.virtual_ms=0;self.clock_anchor=None;self.tick_pending=False;self.auto_run=True;self.run_button.setText('Pause');self.lcd=LCD();self.draw_lcd();self.audio.stop();self.held.clear();
+        self.payload_demo=False;self.run_button.setEnabled(True);self.buffer='';self.paused=False;self.ready=False;self.initial_render=False;self.sleeping=False;self.native_sleep=self.mode.currentData()=='normal';self.virtual_ms=0;self.clock_anchor=None;self.tick_pending=False;self.auto_run=True;self.run_button.setText('Pause');self.lcd=LCD();self.draw_lcd();self.audio.stop();self.held.clear();
         if not self.preserve_log:self.log.clear()
         self.preserve_log=False
         for button in self.buttons.values():button.setStyleSheet('')
@@ -114,7 +137,18 @@ class Window(QWidget):
                 if 'steps' in profile:args+=['--steps',str(profile['steps'])];self.saved_step_total=profile['steps']
             self.process.start(str(ROOT/'fitmeter-lab'),args)
         else:
-            self.process.start('/usr/bin/python3',['-u',str(ROOT/'bridge_replay.py'),'--debugger','--board-ui','--debug-page',self.mode.currentData(),'--eeprom-in',str(self.image_path),'--eeprom-out',str(self.image_path),'--output',str(self.session_dir)])
+            self.process.start(sys.executable,['-u',str(ROOT/'bridge_replay.py'),'--debugger','--board-ui','--debug-page',self.mode.currentData(),'--eeprom-in',str(self.image_path),'--eeprom-out',str(self.image_path),'--output',str(self.session_dir)])
+    def open_ball(self):
+        from ball_window import BallWindow
+        if self.ball_window is None:self.ball_window=BallWindow(self.state_dir/'ball')
+        self.ball_window.show();self.ball_window.raise_();self.ball_window.activateWindow()
+    def hello_world(self):
+        if not self.ready or self.payload_demo or self.mode.currentData()!='normal' or self.control_target.currentData()!='virtual':return
+        self.payload_demo=True;self.auto_run=False;self.initial_render=False;self.sleeping=False;self.native_sleep=False;self.tick_pending=False
+        self.display_note.setText('Custom RL78 RAM program · 96 × 64 LCD\nStock meter tasks are paused.\nRestart meter to return.')
+        self.audio.stop();self.run_button.setText('Pause');self.run_button.setEnabled(False)
+        self.log.appendPlainText('Hello World: debugger-loaded RL78 RAM program, original LCD drivers. IR code execution is NOT proven. Restart meter to exit.')
+        self.paused=False;self.set_controls(False);self.send('payload hello')
     def preview_pose(self,index):
         if self.ready and self.mode.currentData()=='normal':self.send('pose auto' if index==0 else 'pose '+str(index-1))
     def change_motion(self,index):
@@ -184,21 +218,29 @@ class Window(QWidget):
         self.sound_note.setText('Firmware tone preview · 0.4 s host duration\nPitch uses the selected timer clock; piezo acoustics approximated')
         QTimer.singleShot(400,self.audio.stop)
     def set_controls(self,enabled):
+        enabled=enabled and not self.payload_demo
+        # A debugger command queues behind the in-flight tick on the same stdin.
+        # Availability must not follow the 10 ms pacing/paused transitions.
+        self.hello_button.setEnabled(self.ready and not self.payload_demo and self.mode.currentData()=='normal' and self.control_target.currentData()=='virtual')
+
         self.motion.setEnabled(self.ready and self.mode.currentData()=='normal');self.pose.setEnabled(self.ready and self.mode.currentData()=='normal')
         for button in self.step_buttons:button.setEnabled(enabled)
-        for button in self.buttons.values():button.setEnabled(self.ready)
+        for button in self.buttons.values():button.setEnabled(self.ready and not self.payload_demo)
     def send(self,line):
         if self.process.state()==QProcess.Running:self.process.write((line+'\n').encode())
     def step(self,count):
         if not self.paused:return
         self.paused=False;self.set_controls(False);self.status.setText('Executing '+str(count)+' firmware instructions…');self.send('step '+str(count))
     def button(self,name,pressed):
-        if not self.ready:return
+        if not self.ready or self.payload_demo:return
         if (self.sleeping or self.native_sleep) and name!='center' and pressed:return
         if pressed:self.held.add(name)
         else:self.held.discard(name)
         self.send('key '+name+(' down' if pressed else ' up'))
     def eventFilter(self,obj,event):
+        if self.ball_window is not None and self.ball_window.isVisible() and (QApplication.activeWindow()==self.ball_window or obj is self.ball_window or (isinstance(obj,QWidget) and self.ball_window.isAncestorOf(obj))):
+            return super().eventFilter(obj,event)
+
         if event.type() in (QEvent.KeyPress,QEvent.KeyRelease) and event.key() in self.key_names:
             if not event.isAutoRepeat():self.button(self.key_names[event.key()],event.type()==QEvent.KeyPress)
             return True
@@ -220,11 +262,15 @@ class Window(QWidget):
             self.paused=True;self.ready=True;self.set_controls(True)
             for label,key in [('PC','pc'),('AX','ax'),('BC','bc'),('DE','de'),('HL','hl'),('SP','sp'),('PSW','psw'),('P2','port2'),('P14','port14')]:self.regs[label].setText(f"{e[key]:05X}" if label=='PC' else f"{e[key]:04X}")
             self.regs['Instructions'].setText(str(e['steps']));self.status.setText(('Emulator display asleep — hold X / center to wake.' if self.sleeping or self.native_sleep else f"{'Running' if self.auto_run else 'Paused'} · firmware PC {e['pc']:05X} · original button handlers active"))
+            if self.payload_demo:self.status.setText('Hello World in virtual RL78 RAM — debugger-loaded, not an IR exploit. Restart meter to exit.')
             if self.lcd_dirty:self.draw_lcd();self.lcd_dirty=False
             if self.initial_render and e['steps']<180000:QTimer.singleShot(0,lambda:self.step(10000))
             else:self.initial_render=False
             if self.snapshot and not self.saved_snapshot and self.virtual_ms>=100 and (any(self.lcd.ram) or self.native_sleep):
                 self.saved_snapshot=True;QTimer.singleShot(150,lambda:self.grab().save(str(self.snapshot)))
+        elif kind=='ram_payload_complete':
+            self.status.setText('Hello World ran in virtual RL78 RAM. Offline debugger loader; IR execution not proven. Restart meter to exit.')
+            self.log.appendPlainText('RAM program completed at PC '+hex(e['pc'])+'; LCD pixels came from native CPU/SPI execution.')
         elif kind=='lcd_bus':
             self.lcd.transfer(e['data'],bytes.fromhex(e['hex']));self.lcd_dirty=True
         elif kind=='buzzer_pwm':
@@ -237,9 +283,11 @@ class Window(QWidget):
         elif kind=='normal_meter_ready':
             self.step_counter_ready=True;self.log.appendPlainText('Normal firmware tasks started without diagnostic entry. Hold X to wake.')
         elif kind=='clock_state':
+            if self.payload_demo:return
             from rtc_runtime import save_clock
             save_clock(self.image_path.with_suffix('.rtc.json'),datetime(e['year'],e['month'],e['day'],e['hour'],e['minute'],e['second'],(e['virtual_ms']%1000)*1000))
         elif kind=='board_state':
+            if self.payload_demo:return
             self.virtual_ms=e['virtual_ms'];self.tick_pending=False
             if self.mode.currentData()=='normal' and 'virtual_step_count' in e:
                 total=e['virtual_step_count'];motion=e.get('motion_mode',0)
@@ -261,6 +309,44 @@ class Window(QWidget):
         elif kind=='prerequisite_write':self.log.appendPlainText(f"PC {e['pc']:05X} writes [{e['address']:05X}] = {e['value']:02X}")
         elif kind=='live_sensor_entry':self.log.appendPlainText('Original firmware reached live-sensor entry D20E.')
         elif kind=='summary':self.audio.stop();self.ready=False;self.auto_run=False;self.log.appendPlainText('Stopped: '+e['stop']);self.status.setText('Execution stopped: '+e['stop']);self.set_controls(False)
+    def refresh_mario_owner(self):
+        sys.path.insert(0,str(ROOT.parent/'sm64-fitmeter'))
+        from handoff import default_state,owner
+        state=default_state();marker=owner(state);where='3DS' if marker.get('owner')=='3ds' else 'this PC'
+        note=' · separate 3DS copy pending' if marker.get('remote_copy_pending') else ''
+        self.mario_owner.setText('Mario meter save: '+where+note+' · manual transfers')
+        self.mario_owner.setToolTip(str(state/'mario-meter.eeprom.bin'))
+    def mario_handoff(self,action):
+        if self.device_job.state()!=QProcess.NotRunning:return
+        for b in self.device_buttons+self.control_buttons:b.setEnabled(False)
+        self.control_target.setEnabled(False)
+        self.device_buffer='';self.device_note.setText('Mario save: '+action+'…')
+        self.device_job.start(sys.executable,['-u',str(ROOT.parent/'sm64-fitmeter/transfer_3ds.py'),action,'--json'])
+    def sync_job(self,action):
+        if self.device_job.state()!=QProcess.NotRunning:return
+        path=None
+        if action in ('analyze','import-pc','import-3ds'):
+            selected,_=QFileDialog.getOpenFileName(self,'Choose the physical meter sync dump',str(self.state_dir/'3ds-captures'),'Meter sync dump (*.fmd)')
+            if not selected:return
+            try:
+                from sync_capture import parse
+                capture=parse(Path(selected).read_bytes())
+                if action.startswith('import') and not capture['complete']:raise ValueError('Partial captures are for analysis; complete a full sync before importing.')
+            except Exception as e:self.device_note.setText('Sync dump: '+str(e));return
+            path=selected
+        if action=='import-pc':
+            self.auto_run=False;self.ready=False;self.audio.stop();self.send('quit')
+            if self.process.state()!=QProcess.NotRunning and not self.process.waitForFinished(2000):
+                self.device_note.setText('Offline emulator is still saving; retry after it stops.');return
+            self.restart_after_sync_import=True
+        for b in self.device_buttons+self.control_buttons:b.setEnabled(False)
+        self.control_target.setEnabled(False);self.device_buffer=''
+        out=self.state_dir/'3ds-captures'/('sync-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
+        args=['-u',str(ROOT/'sync_capture.py'),action,'--output',str(out)]
+        if path:args+=['--dump',path]
+        if action=='import-pc':args+=['--image',str(self.image_path)]
+        if self.sync_note.text().strip():args+=['--note',self.sync_note.text().strip()]
+        self.device_note.setText('Physical meter: '+action+'…');self.device_job.start(sys.executable,args)
     def device_control(self,operation):
         if self.device_job.state()!=QProcess.NotRunning:return
         for b in self.device_buttons:b.setEnabled(False)
@@ -268,10 +354,13 @@ class Window(QWidget):
         self.control_target.setEnabled(False)
         stamp=datetime.now().strftime('%Y%m%d-%H%M%S-%f');out=self.state_dir/'3ds-captures'/stamp
         self.device_buffer='';self.device_note.setText('3DS bridge: '+operation+'…')
-        self.device_job.start('/usr/bin/python3',['-u',str(ROOT/'device_control.py'),operation,'--output',str(out)])
+        self.device_job.start(sys.executable,['-u',str(ROOT/'device_control.py'),operation,'--output',str(out)])
     def device_finished(self,*unused):
         for b in self.device_buttons:b.setEnabled(True)
+        self.refresh_mario_owner()
         text=self.device_note.text();self.control_target.setEnabled(True);self.target_changed();self.device_note.setText(text)
+        if self.restart_after_sync_import:
+            self.restart_after_sync_import=False;self.preserve_log=True;self.start()
     def device_stdout(self):
         self.device_buffer+=bytes(self.device_job.readAllStandardOutput()).decode(errors='replace')
         while '\n' in self.device_buffer:
@@ -279,7 +368,15 @@ class Window(QWidget):
             try:e=json.loads(line)
             except ValueError:self.log.appendPlainText(line);continue
             self.journal.info(json.dumps(e));kind=e.get('event')
-            if kind=='device_status':
+            if kind=='sync_capture_saved':
+                self.sync_last.setText(Path(e['path']).name+' · '+('COMPLETE' if e['complete'] else 'PARTIAL (research only)'))
+                self.device_note.setText('Meter dump saved: '+e['path'])
+            elif kind=='sync_result':
+                self.device_note.setText(('Meter data: ' if e.get('ok') else 'Meter data failed: ')+e.get('message',''))
+            elif kind=='handoff_result':
+                self.device_note.setText(('Mario save: ' if e.get('ok') else 'Mario save transfer failed: ')+e.get('message',''))
+                self.refresh_mario_owner()
+            elif kind=='device_status':
                 result=e['result'];online=result.get('ok') and result.get('online');self.device_note.setText('3DS bridge: '+('online · '+str(result.get('device',{}).get('app_version','')) if online else 'offline · open Fit Meter Bridge on 3DS'))
             elif kind=='device_window':
                 if e.get('active'):self.device_note.setText(e.get('message','3DS operation active'))
@@ -292,6 +389,8 @@ class Window(QWidget):
         if self.control_target.currentData()=='3ds':self.device_control('factory_debug' if index==1 else 'sensor_debug')
         else:self.mode.setCurrentIndex(index)
     def target_changed(self,*unused):
+        self.hello_button.setEnabled(self.ready and not self.payload_demo and self.mode.currentData()=='normal' and self.control_target.currentData()=='virtual')
+
         physical=self.control_target.currentData()=='3ds'
         self.mode.setEnabled(not physical)
         for index,button in self.debug_buttons.items():button.setText(('Physical: factory debug F1' if index==1 else 'Physical: live sensors F2') if physical else ('Virtual: new IR session → factory F1' if index==1 else 'Virtual: new IR session → sensors F2'))
@@ -303,7 +402,25 @@ class Window(QWidget):
             b.setEnabled(not physical or b.property('meter_operation') not in ('snapshot','restore'))
         self.import_button.setEnabled(not physical)
         self.device_note.setText('Target: physical Fit Meter via 3DS. Select an action; connection alone sends no commands.' if physical else 'Target: virtual meter. Operations stay on this computer.')
+    def operation_stderr(self):
+        message=bytes(self.job.readAllStandardError()).decode(errors='replace')
+        self.log.appendPlainText(message);self.journal.error(json.dumps({'event':'operation_error','message':message}))
+    def ensure_registration_profile(self):
+        from recorded_registration import load_profile,default_profile
+        try:load_profile(default_profile());return True
+        except (OSError,ValueError):pass
+        path,_=QFileDialog.getOpenFileName(self,'Choose your saved Mii registration profile',str(Path.home()),'Captured registration (registration.json *.json)')
+        if not path:return False
+        try:load_profile(path)
+        except (OSError,ValueError) as e:self.log.appendPlainText('Invalid registration profile: '+str(e));return False
+        os.environ['FITMETER_REGISTRATION_PROFILE']=path
+        config=Path(os.environ.get('XDG_CONFIG_HOME',Path.home()/'.config'))/'fitmeter-suite/config.json'
+        try:values=json.loads(config.read_text())
+        except (OSError,ValueError):values={}
+        values['registration_profile']=path;config.parent.mkdir(parents=True,exist_ok=True);config.write_text(json.dumps(values,indent=2)+'\n')
+        return True
     def control(self,operation):
+        if operation=='little-mac' and not self.ensure_registration_profile():return
         if self.control_target.currentData()=='3ds':
             mapping={'pair':'pair','little-mac':'little-mac','reset':'factory_reset','sync':'sync','inspect':'identity'}
             if operation in mapping:self.device_control(mapping[operation])
@@ -320,7 +437,7 @@ class Window(QWidget):
         self.log.appendPlainText('VIRTUAL METER OPERATION: '+operation)
         args=['-u',str(ROOT/'meter_control.py'),operation,'--image',str(self.image_path),'--output',str(self.control_output)]
         if operation=='import':args+=['--import-file',self.import_path]
-        self.job.start('/usr/bin/python3',args)
+        self.job.start(sys.executable,args)
     def job_stdout(self):
         self.job_buffer+=bytes(self.job.readAllStandardOutput()).decode(errors='replace')
         while '\n' in self.job_buffer:
@@ -355,6 +472,10 @@ class Window(QWidget):
         if self.pending_action:QTimer.singleShot(0,self.begin_control)
         elif self.restart_pending:self.restart_pending=False;QTimer.singleShot(0,self.start)
     def closeEvent(self,event):
+        QApplication.instance().removeEventFilter(self)
+        if self.ball_window is not None:
+            ball=self.ball_window;self.ball_window=None;ball.close()
+
         self.closing=True;self.pacing_timer.stop()
         if self.analysis_job.state()!=QProcess.NotRunning:self.analysis_job.terminate();self.analysis_job.waitForFinished(1500)
         if self.device_job.state()==QProcess.Running:self.device_job.terminate();self.device_job.waitForFinished(1500)
