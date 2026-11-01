@@ -1,0 +1,34 @@
+{
+  "rom_sha256": "68653fc5d9fac5e7cf19861145ad5b4a545865a7570fbfdd75df67621d6723f2",
+  "physical_device_accessed": false,
+  "reference": "original Gallery 2 Classic CPU execution",
+  "modes": {
+    "A": {
+      "frames_checked": 18000,
+      "score": 129,
+      "passed": true,
+      "mismatches": []
+    },
+    "B": {
+      "frames_checked": 18000,
+      "score": 1620,
+      "passed": true,
+      "mismatches": []
+    }
+  },
+  "model_tests": 8,
+  "qt_audio_tests": 2,
+  "gameplay_languages": [
+    "Python"
+  ],
+  "frontend": "Qt",
+  "native_rl78_ball_payload": false,
+  "hello_world_is_native_rl78": true,
+  "extraction_reproduces_bundled_reference": true,
+  "compact_asset_bytes": 1708,
+  "boot_gameover_menu": true,
+  "gameover_sleep_ms": 10000,
+  "clock_source": "read-only virtual-meter RTC sidecar or standalone system clock",
+  "grayscale_ghosts": true,
+  "movement_audio": true
+}

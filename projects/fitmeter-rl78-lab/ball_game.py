@@ -1,35 +1,55 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Original Ball-style PC recreation, not Nintendo ROM emulation or an IR payload.
-Integer trajectories, deterministic timing/randomness, independent of meter saves.
+"""Classic Ball PC recreation using measured Gallery 2 paths/timing and sprites.
+The frame-step model has no Qt, filesystem writes, IR or meter-save dependency.
+This Python implementation is not an RL78 RAM payload.
 """
 from dataclasses import dataclass
+from pathlib import Path
+import json
+REFERENCE=json.loads((Path(__file__).resolve().parent/'assets/ball-classic/reference.json').read_text())
+FRAME_MS=1000*REFERENCE['frame_rate_denominator']/REFERENCE['frame_rate_numerator']
+PATHS=tuple(tuple(map(tuple,p))for p in REFERENCE['paths_gb_centers'])
 FONT={'0':[7,5,5,5,7],'1':[2,6,2,2,7],'2':[7,1,7,4,7],'3':[7,1,7,1,7],
 '4':[5,5,7,1,1],'5':[7,4,7,1,7],'6':[7,4,7,5,7],'7':[7,1,1,1,1],
 '8':[7,5,7,5,7],'9':[7,5,7,1,7],'A':[2,5,7,5,5],'B':[6,5,6,5,6],
 'E':[7,4,6,4,7],'G':[7,4,5,5,7],'L':[4,4,4,4,7],'M':[5,7,7,5,5],
+':':[0,2,0,2,0],'S':[7,4,7,1,7],'T':[7,2,2,2,2],
 'O':[7,5,5,5,7],'R':[6,5,6,5,5],'V':[5,5,5,5,2],' ':[0]*5}
 @dataclass
 class Ball:
+ path:int
  phase:int
- source:int
- target:int
- reverse:bool=False
+ direction:int
+ pending:bool=False
 class Game:
  width=96;height=64
  def __init__(self,mode='B',seed=1):self.events=[];self.new_game(mode,seed)
  def new_game(self,mode='B',seed=1):
-  if mode not in ('A','B'):raise ValueError('Mode must be A or B')
-  self.mode=mode;self.seed=seed&0xffffffff;self.position=1;self.score=0;self.misses=0
-  self.awake=True;self.over=False;self.accumulator=0;self.freeze=0;self.held=set()
-  self._reset_balls();self.events.append({'event':'ball_new_game','mode':mode,'seed':seed})
- def _reset_balls(self):
-  self.balls=[Ball(1,1,0),Ball(9,1,2)]
-  if self.mode=='B':self.balls.append(Ball(5,1,1,True))
- def _next_lane(self):
-  self.seed=(1664525*self.seed+1013904223)&0xffffffff
-  return (self.seed>>16)%3
+  modes={'P':1,'A':2,'B':3,1:1,2:2,3:3}
+  if mode not in modes:raise ValueError('Choose one, two or three balls')
+  self.count=modes[mode];self.mode={1:'P',2:'A',3:'B'}[self.count]
+  self.position=1;self.score=0;self.misses=0;self.awake=True;self.over=False
+  self.accumulator=0.;self.frames=0;self.held=set()
+  # Captured initial Classic screen: outer ball starts on the left,
+  # middle ball returns from the right; B adds the low ball on the left.
+  self.balls=[Ball(0,0,1)]
+  if self.count>=2:self.balls.append(Ball(1,8,-1))
+  if self.count==3:self.balls.append(Ball(2,0,1))
+  self.turn=2 if self.count==3 else 0
+  self.countdown={2:24,3:4}.get(self.count,self.interval_frames)
+  self.events.append({'event':'ball_new_game','mode':self.mode,'balls':self.count,'rules':'gallery2-classic-v2'})
  @property
- def interval_ms(self):return max(80,240-(self.score//10)*10)
+ def timing_entry(self):
+  m='B' if self.count==3 else 'A';score=self.score%(10000 if m=='B' else 1000)
+  chosen=REFERENCE['timing_tables'][m][0]
+  for row in REFERENCE['timing_tables'][m]:
+   if row[0]>score:break
+   chosen=row
+  return chosen
+ @property
+ def interval_frames(self):return (self.timing_entry[1]+1)*(2 if self.count==1 else 1)
+ @property
+ def interval_ms(self):return self.interval_frames*FRAME_MS
  def key(self,name,down=True):
   if name not in ('left','center','right'):raise ValueError('Unknown button')
   if not down:self.held.discard(name);return
@@ -40,57 +60,62 @@ class Game:
   if not self.awake or self.over:return
   self.position=max(0,min(2,self.position+(-1 if name=='left' else 1)))
   self.events.append({'event':'ball_input','button':name,'position':self.position})
+  self._resolve_catches()
+ def _resolve_catches(self):
+  for b in self.balls:
+   if not b.pending:continue
+   wanted=b.path if b.phase==0 else 2-b.path
+   if self.position!=wanted:continue
+   b.pending=False;b.direction=-b.direction;self.score+=10 if self.count==3 else 1
+   self.events.append({'event':'ball_catch','score':self.score,'interval_frames':self.interval_frames,'frame':self.frames})
+ def step_frame(self):
+  if not self.awake or self.over:return
+  self.frames+=1;self._resolve_catches();self.countdown-=1
+  if self.countdown>0:return
+  b=self.balls[self.turn]
+  if b.pending:
+   self.misses=1;self.over=True
+   self.events.append({'event':'ball_miss','score':self.score,'game_over':True,'required_position':b.path if b.phase==0 else 2-b.path,'frame':self.frames})
+   return
+  b.phase+=b.direction
+  self.events.append({'event':'ball_move','frame':self.frames,'ball':self.turn,'path':b.path,'phase':b.phase,'direction':b.direction,'frequency_hz':65536/(2048-REFERENCE['frequency_registers'][b.path])})
+  if b.phase in (0,len(PATHS[b.path])-1):b.pending=True;self._resolve_catches()
+  self.turn=(self.turn+1)%self.count;self.countdown=self.interval_frames
  def advance(self,elapsed_ms):
   if elapsed_ms<0:raise ValueError('Negative elapsed time')
   if not self.awake or self.over:return
-  if self.freeze:
-   used=min(self.freeze,elapsed_ms);self.freeze-=used;elapsed_ms-=used
-   if not elapsed_ms:return
   self.accumulator+=elapsed_ms
-  while self.accumulator>=self.interval_ms and not self.over:
-   self.accumulator-=self.interval_ms
-   # Collect simultaneous arrivals before changing their trajectories.
-   for b in self.balls:b.phase+=1
-   arrivals=[b for b in self.balls if b.phase>=12]
-   missed=[b for b in arrivals if b.target!=self.position]
-   if missed:
-    self.misses+=1;self.over=self.misses>=3;self.freeze=600;self.accumulator=0
-    self.events.append({'event':'ball_miss','misses':self.misses,'score':self.score,'game_over':self.over})
-    self._reset_balls();break
-   for b in arrivals:
-    self.score+=1;b.phase=0;b.source=b.target;b.target=self._next_lane();b.reverse=not b.reverse
-    self.events.append({'event':'ball_catch','score':self.score,'interval_ms':self.interval_ms})
- def pixels(self):
-  p=bytearray(self.width*self.height)
-  if not self.awake:return p
-  def dot(x,y):
-   if 0<=x<96 and 0<=y<64:p[y*96+x]=3
-  def line(x0,y0,x1,y1):
-   dx=abs(x1-x0);sx=1 if x0<x1 else -1;dy=-abs(y1-y0);sy=1 if y0<y1 else -1;e=dx+dy
-   while True:
-    dot(x0,y0)
-    if x0==x1 and y0==y1:break
-    t=2*e
-    if t>=dy:e+=dy;x0+=sx
-    if t<=dx:e+=dx;y0+=sy
-  def text(x,y,s):
-   for c in s:
-    for j,row in enumerate(FONT[c]):
+  while self.accumulator+1e-8>=FRAME_MS and not self.over:
+   self.accumulator-=FRAME_MS;self.step_frame()
+ def pixels(self,ghosts=True,clock=None,menu=None):
+  pixels=bytearray(self.width*self.height)
+  if not self.awake:return pixels
+  def pose(name,ink):
+   for start,length in REFERENCE['poses'][name]:pixels[start:start+length]=bytes([ink])*length
+  def ball(path,phase,ink):
+   sx,sy=PATHS[path][phase];x=8+sx//2;y=(sy-8)//2
+   # Four-pixel-wide reduction of the Gallery ball silhouette.
+   for dy,row in enumerate((6,15,15,6)):
+    for dx in range(4):
+     xx=x+dx-2;yy=y+dy-2
+     if row&(8>>dx) and 0<=xx<96 and 0<=yy<64:pixels[yy*96+xx]=max(pixels[yy*96+xx],ink)
+  if ghosts:
+   for name in ('left','center','right'):pose(name,1)
+   for path in range(self.count):
+    for phase in range(len(PATHS[path])):ball(path,phase,1)
+  pose(('left','center','right')[self.position],3)
+  for b in self.balls:ball(b.path,b.phase,3)
+  def text(x,y,s,ink=3):
+   for char in s:
+    for j,row in enumerate(FONT[char]):
      for i in range(3):
-      if row&(4>>i):dot(x+i,y+j)
+      if row&(4>>i):pixels[(y+j)*96+x+i]=ink
     x+=4
-  text(2,1,'BALL '+self.mode);text(64,1,str(self.score%100000).rjust(5,'0'))
-  for miss in range(self.misses):line(3+miss*6,9,6+miss*6,12);line(6+miss*6,9,3+miss*6,12)
-  for b in self.balls:
-   left=(10,18,26);right=(70,78,86)
-   x0=right[b.source] if b.reverse else left[b.source];x1=left[b.target] if b.reverse else right[b.target]
-   k=min(12,b.phase);x=x0+(x1-x0)*k//12;y=49-(4*k*(12-k)*(29+2*b.target)//144)
-   for ox,oy in ((0,0),(-1,0),(1,0),(0,-1),(0,1)):dot(x+ox,y+oy)
-  # Original small figure, no Nintendo artwork.
-  line(45,48,51,48);line(44,49,44,54);line(52,49,52,54);line(45,55,51,55)
-  dot(46,51);dot(50,51);line(47,53,49,53);line(48,56,48,60)
-  line(48,60,43,63);line(48,60,53,63)
-  for hand,shoulder in ((10+8*self.position,45),(70+8*self.position,51)):
-   line(shoulder,57,hand,51);line(hand-3,50,hand+3,50)
-  if self.over:text(30,25,'GAME OVER')
-  return p
+  text(1,0,'BALL '+str(menu['count'] if menu else self.count));text(1,7,str(self.score%10000).rjust(4,'0'))
+  if clock and len(clock)==8 and all(c in '0123456789:' for c in clock):text(63,0,clock)
+  if menu:
+   for y in range(13,35):pixels[y*96+14:y*96+83]=bytes(69)
+   text(30 if self.over else 40,14,'GAME OVER' if self.over else 'BALL')
+   text(38,23,'START')
+   text(18,30,'A 2',3 if menu['count']==2 else 1);text(67,30,'B 3',3 if menu['count']==3 else 1)
+  return pixels

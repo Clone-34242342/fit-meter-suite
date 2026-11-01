@@ -140,7 +140,7 @@ class Window(QWidget):
             self.process.start(sys.executable,['-u',str(ROOT/'bridge_replay.py'),'--debugger','--board-ui','--debug-page',self.mode.currentData(),'--eeprom-in',str(self.image_path),'--eeprom-out',str(self.image_path),'--output',str(self.session_dir)])
     def open_ball(self):
         from ball_window import BallWindow
-        if self.ball_window is None:self.ball_window=BallWindow(self.state_dir/'ball')
+        if self.ball_window is None:self.ball_window=BallWindow(self.state_dir/'ball',clock_path=self.image_path.with_suffix('.rtc.json'))
         self.ball_window.show();self.ball_window.raise_();self.ball_window.activateWindow()
     def hello_world(self):
         if not self.ready or self.payload_demo or self.mode.currentData()!='normal' or self.control_target.currentData()!='virtual':return

@@ -105,8 +105,9 @@ meter capture/import tools, and the history-marker fix that lets the original
 Wii U parser reach older Mario recording sessions. See the project notes for
 which checks are offline and which physical behaviors remain unverified.
 
-The PC emulator also has an **offline PC Ball recreation** with left/right hands,
-center sleep/wake and A/B game modes; see [rules and controls](projects/fitmeter-rl78-lab/BALL.md).
+The PC emulator also has an **offline PC Classic Ball prototype** with Gallery 2 reference
+graphics/paths/timing, gray ghost positions, movement beeps, one/two/three-ball
+selection, RTC display, and boot/game-over menus; see [rules and controls](projects/fitmeter-rl78-lab/BALL.md).
 It is original host-side game code, not a Nintendo ROM emulator or RL78 payload.
 
 The PC emulator also has an **offline debugger-loaded Hello World** button.
