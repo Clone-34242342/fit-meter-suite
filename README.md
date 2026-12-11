@@ -15,7 +15,7 @@ This is an experimental release, not a finished hardware replacement.
 
 ## Downloads and start menu
 
-Download the packages from [GitHub Releases](https://github.com/Littlemac123/fit-meter-suite/releases).
+Download the packages from [GitHub Releases](https://github.com/Clone-34242342/fit-meter-suite/releases).
 
 The release has three **Linux x86_64 AppImages**:
 
